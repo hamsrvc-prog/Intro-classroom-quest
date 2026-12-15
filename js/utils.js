@@ -137,6 +137,12 @@ export function escapeHtml(str) {
   }[c]));
 }
 
+/** ต่อเนื่องกี่วัน ถ้าเช็คอินวันนี้ (dateStr) ต่อจาก lastCheckinDate เดิม (oldStreak) */
+export function nextStreak(lastCheckinDate, oldStreak, dateStr = todayStr()) {
+  const yesterday = todayStr(new Date(new Date(dateStr + "T00:00:00").getTime() - 86400000));
+  return lastCheckinDate === yesterday ? (oldStreak || 0) + 1 : 1;
+}
+
 export function uuid() {
   return crypto.randomUUID ? crypto.randomUUID() : "id-" + Math.random().toString(36).slice(2) + Date.now();
 }

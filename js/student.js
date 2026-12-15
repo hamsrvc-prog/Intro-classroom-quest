@@ -5,7 +5,7 @@ import {
 import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js";
 import {
   todayStr, timeHHMM, formatDateTime, withinWindow, dailyCode, resizeImage,
-  averageHash, escapeHtml, sha256Hex,
+  averageHash, escapeHtml, sha256Hex, nextStreak,
 } from "./utils.js";
 
 /** ------------------------------------------------------------------ onboarding */
@@ -137,11 +137,18 @@ async function renderCheckinCard(container, studentRef, student, studentId) {
     const node = tpl.content.cloneNode(true);
     if (!snap.empty) {
       const c = snap.docs[0].data();
-      slot(node, "thumb").src = c.photo;
+      const thumbEl = slot(node, "thumb");
+      if (c.photo) thumbEl.src = c.photo;
+      else thumbEl.style.display = "none";
       slot(node, "time").textContent = c.timestamp ? formatDateTime(c.timestamp) : "วันนี้";
       const statusEl = slot(node, "status");
-      statusEl.textContent = c.flagged ? "⚠️ รอตรวจสอบ" : "✅ สำเร็จ";
-      statusEl.className = "pill " + (c.flagged ? "pill-warn" : "pill-good");
+      if (c.manualByTeacher) {
+        statusEl.textContent = "✅ ครูเช็คให้";
+        statusEl.className = "pill pill-neutral";
+      } else {
+        statusEl.textContent = c.flagged ? "⚠️ รอตรวจสอบ" : "✅ สำเร็จ";
+        statusEl.className = "pill " + (c.flagged ? "pill-warn" : "pill-good");
+      }
     }
     container.innerHTML = "";
     container.appendChild(node);
@@ -337,8 +344,7 @@ async function writeCheckin(studentRef, studentId, student, photoDataUrl, hash, 
     await updateDoc(checkinRef, { flagged: true, flagReasons });
   }
 
-  const yesterday = todayStr(new Date(Date.now() - 86400000));
-  const newStreak = student.lastCheckinDate === yesterday ? (student.streak || 0) + 1 : 1;
+  const newStreak = nextStreak(student.lastCheckinDate, student.streak, dateStr);
   await updateDoc(studentRef, {
     lastCheckinDate: dateStr,
     streak: newStreak,

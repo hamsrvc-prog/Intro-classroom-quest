@@ -1,9 +1,9 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
-  where, getDocs, serverTimestamp, signInWithEmailAndPassword, signOut,
+  where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
 } from "./db.js";
 import { renderTopbar, slot, toast, openModal, goto } from "./app.js";
-import { todayStr, dailyCode, randomSalt, randomPin, sha256Hex, escapeHtml } from "./utils.js";
+import { todayStr, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml } from "./utils.js";
 
 let currentData = null;
 let currentTab = "overview";
@@ -164,9 +164,15 @@ function renderOverviewPanel(panel, data) {
         .map((s) => {
           const chk = todayCheckins[s.id];
           let statusPill;
-          if (!chk) statusPill = `<span class="pill pill-bad">ยังไม่เช็คอิน</span>`;
-          else if (chk.flagged) statusPill = `<span class="pill pill-warn">⚠️ น่าสงสัย</span>`;
-          else statusPill = `<span class="pill pill-good">✅ สำเร็จ</span>`;
+          if (!chk) {
+            statusPill = `<span class="pill pill-bad">ยังไม่เช็คอิน</span> <button class="btn btn-sm" data-manual-checkin="${s.id}" data-name="${escapeHtml(s.name)}">เช็คชื่อแทน</button>`;
+          } else if (chk.manualByTeacher) {
+            statusPill = `<span class="pill pill-neutral">✅ ครูเช็คแทน</span>`;
+          } else if (chk.flagged) {
+            statusPill = `<span class="pill pill-warn">⚠️ น่าสงสัย</span>`;
+          } else {
+            statusPill = `<span class="pill pill-good">✅ สำเร็จ</span>`;
+          }
 
           const lastMs = s.lastActiveAt?.seconds ? s.lastActiveAt.seconds * 1000 : null;
 
@@ -190,6 +196,49 @@ function renderOverviewPanel(panel, data) {
       </div>`;
     })
     .join("");
+
+  panel.querySelectorAll("[data-manual-checkin]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const studentId = btn.dataset.manualCheckin;
+      const name = btn.dataset.name;
+      if (!confirm(`เช็คชื่อแทน "${name}" สำหรับวันนี้? ใช้เมื่อนักเรียนไม่มีมือถือ/เครื่องมีปัญหาเท่านั้น`)) return;
+      btn.disabled = true;
+      try {
+        await manualCheckin(studentId, students.find((s) => s.id === studentId));
+        toast(`เช็คชื่อแทน ${name} แล้ว`);
+        refreshAndRerender("overview");
+      } catch (err) {
+        toast("เช็คชื่อแทนไม่สำเร็จ: " + err.message);
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+async function manualCheckin(studentId, student) {
+  const dateStr = todayStr();
+  const authData = currentData?.authMap?.[studentId];
+  await addDoc(collection(db, "checkins"), {
+    uid: authData?.claimedUid || auth.currentUser.uid,
+    studentId,
+    classId: student.classId,
+    dateStr,
+    timestamp: serverTimestamp(),
+    photo: null,
+    code: null,
+    imageHash: null,
+    flagged: false,
+    flagReasons: [],
+    manualByTeacher: true,
+  });
+  const newStreak = nextStreak(student.lastCheckinDate, student.streak, dateStr);
+  // ไม่แตะ lastActiveAt ตรงนี้ เพราะเป็นครูที่กดแทน ไม่ใช่เด็กเข้าแอปเอง
+  // (ไม่งั้นจะไปบดบังการแจ้งเตือน "ไม่ใช้งาน" ที่ควรสะท้อนพฤติกรรมจริงของเด็ก)
+  await updateDoc(doc(db, "students", studentId), {
+    lastCheckinDate: dateStr,
+    streak: newStreak,
+    totalPoints: increment(5),
+  });
 }
 
 /** ------------------------------------------------------------------ alerts */

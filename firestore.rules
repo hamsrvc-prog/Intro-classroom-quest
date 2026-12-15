@@ -74,9 +74,10 @@ service cloud.firestore {
     }
 
     // ----- เช็คอิน (มีรูปถ่าย): อ่านได้เฉพาะเจ้าของหรือครู เขียนครั้งเดียว ห้ามแก้ไขเอง (กันเด็กลบธงที่ถูกปัก) -----
+    // ครูสร้างแทนได้ด้วย (ปุ่ม "เช็คชื่อแทน" ในหน้าครู เช่น เด็กไม่มีมือถือ/เครื่องมีปัญหาวันนั้น)
     match /checkins/{checkinId} {
       allow read: if isTeacher() || (isSignedIn() && resource.data.uid == request.auth.uid);
-      allow create: if isSelfUid('uid');
+      allow create: if isSelfUid('uid') || isTeacher();
       allow update, delete: if isTeacher();
     }
 
