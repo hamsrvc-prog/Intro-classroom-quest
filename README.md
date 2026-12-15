@@ -16,33 +16,77 @@
 
 ---
 
-## 1) สร้าง Firebase Project (ทำครั้งเดียว ~5 นาที)
+## 1) สร้าง Firebase Project — คู่มือละเอียดทีละขั้น
 
-1. ไปที่ [console.firebase.google.com](https://console.firebase.google.com) → **Add project** → ตั้งชื่อ (เช่น `classroom-quest`) → ปิด Google Analytics ก็ได้ (ไม่จำเป็น) → Create
-2. ในเมนูซ้าย ไปที่ **Build → Authentication → Get started**
-   - แท็บ **Sign-in method** → เปิดใช้งาน **Anonymous**
-   - เปิดใช้งาน **Email/Password** ด้วย (ไว้ให้ครู login)
-3. ไปที่ **Build → Firestore Database → Create database**
-   - เลือก location ที่ใกล้ที่สุด (เช่น `asia-southeast1`)
-   - เริ่มด้วยโหมดไหนก็ได้ (เดี๋ยวจะวางกฎที่ปลอดภัยทับในขั้นถัดไป)
-4. ไปที่ **Firestore Database → Rules** → ลบของเดิมทั้งหมด แล้ววางเนื้อหาในไฟล์ [`firestore.rules`](./firestore.rules) ของโปรเจกต์นี้แทน → **Publish**
-5. ไปที่ **Project settings** (รูปเฟืองมุมซ้ายบน) → เลื่อนลงที่ **Your apps** → กดไอคอน **</>** (Web) → ตั้งชื่อแอปอะไรก็ได้ → **Register app**
-   - จะได้ก้อนโค้ด `firebaseConfig = { apiKey: ..., authDomain: ..., ... }`
-   - คัดลอกค่าทั้งหมดไปวางแทนที่ใน [`js/firebase-config.js`](./js/firebase-config.js) ของโปรเจกต์นี้
+> หน้าจอ Firebase Console เป็นภาษาอังกฤษล้วน (ต่อให้เบราว์เซอร์ตั้งเป็นไทย อาจมีคำแปลบางจุดแต่ปุ่มหลักจะเป็นอังกฤษ) ด้านล่างนี้วงเล็บคำแปลกำกับไว้ให้ทุกจุด
+> ทำบนคอมพิวเตอร์จะสะดวกกว่ามือถือ (มีหลายขั้นตอน เมนูเยอะ) ใช้เวลารวมประมาณ 5-10 นาที
 
-> ค่าพวกนี้เป็น public config ของแอป ไม่ใช่รหัสลับ — ความปลอดภัยจริงมาจาก Firestore Rules ในข้อ 4
+**ขั้นที่ 1 — เข้า Firebase Console**
+1. เปิด [console.firebase.google.com](https://console.firebase.google.com) แล้ว sign in ด้วยบัญชี Google ของคุณ (บัญชีไหนก็ได้ที่คุณเช็คอีเมลได้ปกติ)
+2. จะเห็นหน้าว่างๆ มีปุ่มสีน้ำเงินเขียนว่า **"Create a project"** (สร้างโปรเจกต์) — กดปุ่มนี้
+   (ถ้าเคยมี Firebase project อื่นอยู่แล้ว หน้านี้จะโชว์การ์ดโปรเจกต์เดิมด้วย ให้มองหาการ์ดที่มีเครื่องหมาย **+** เขียนว่า "Create a project" แทน)
 
-## 2) สร้างบัญชีครู (ทำครั้งเดียว)
+**ขั้นที่ 2 — ตั้งชื่อโปรเจกต์**
+3. ช่อง "Project name" พิมพ์ชื่ออะไรก็ได้ เช่น `classroom-quest` (ชื่อนี้ใช้ภายในเท่านั้น ไม่กระทบ URL เว็บที่ส่งให้นักเรียน) → กด **Continue**
+4. หน้า "Google Analytics for your project" — ปิดสวิตช์ (toggle) ให้เป็นสีเทา/off ก็ได้ ไม่จำเป็นต้องใช้ → กด **Create project**
+5. รอแถบโหลดสักครู่ (ขึ้นข้อความประมาณ "Your new project is ready") → กด **Continue** เพื่อเข้าหน้าหลักของโปรเจกต์
 
-1. **Authentication → Users → Add user** → ใส่อีเมล + ตั้งรหัสผ่านของครูเอง → Add user
-2. คัดลอก **User UID** ที่ขึ้นมาในตาราง (ยาวๆ แบบ `aB3xZ...`)
-3. ไปที่ **Firestore Database → Data → Start collection**
-   - Collection ID: `teachers`
-   - Document ID: วาง UID ที่คัดลอกมา
-   - เพิ่ม field ใดๆ สักอัน เช่น `name` (string) = ชื่อครู → Save
+**ขั้นที่ 3 — เปิดใช้งานระบบ login (Authentication)**
+6. ในเมนูด้านซ้ายมือ มองหาหัวข้อ **"Build"** (อาจต้องกดขยาย) แล้วกด **"Authentication"**
+7. กดปุ่มสีน้ำเงิน **"Get started"** กลางจอ
+8. จะเห็นแท็บ **"Sign-in method"** พร้อมรายชื่อผู้ให้บริการ (providers) เป็นแถวๆ — หาแถวที่ชื่อ **"Anonymous"** แล้วกดที่แถวนั้น (หรือไอคอนดินสอ) จะมีหน้าต่างเด้งขึ้นมา → เปิดสวิตช์ **"Enable"** ให้เป็นสีน้ำเงิน → กด **Save**
+9. กลับมาที่รายชื่อ providers อีกครั้ง หาแถว **"Email/Password"** → กดเข้าไป → เปิดสวิตช์ **"Enable"** ตัวบนสุด (ตัวที่สองเรื่อง "Email link" ไม่ต้องเปิด) → กด **Save**
 
-ขั้นตอนนี้คือสิ่งเดียวที่ทำให้บัญชีนี้ "เป็นครู" ในระบบ (Firestore Rules เช็กจาก path นี้)
-ถ้าต้องการเพิ่มครูอีกคน ทำซ้ำข้อ 1-3 ด้วยอีเมลใหม่
+ตอนนี้ login ทั้งสองแบบ (นักเรียนแบบไม่ระบุตัวตน + ครูแบบอีเมล/รหัสผ่าน) พร้อมใช้งานแล้ว
+
+**ขั้นที่ 4 — สร้างฐานข้อมูล (Firestore)**
+10. เมนูซ้าย หัวข้อ "Build" → กด **"Firestore Database"**
+11. กดปุ่ม **"Create database"**
+12. หน้าต่างเด้งถาม location — เลือก **`asia-southeast1 (Singapore)`** (ใกล้ไทยที่สุด) → กด **Next**
+13. ถามโหมดเริ่มต้น (Start in production mode / Start in test mode) — **เลือกโหมดไหนก็ได้** เพราะขั้นถัดไปเราจะเอากฎของเราไปวางทับอยู่ดี → กด **Create** / **Enable**
+14. รอสักครู่จนเห็นหน้าตารางข้อมูลเปล่าๆ (แท็บ "Data")
+
+**ขั้นที่ 5 — วางกฎความปลอดภัย (Rules)**
+15. จากหน้า Firestore Database เดิม กดแท็บ **"Rules"** (อยู่แถวบนข้างๆ แท็บ "Data")
+16. จะเห็นกล่องโค้ดสีเทา มีข้อความ default อยู่ — กดคลิกในกล่องโค้ด แล้วกด **Ctrl+A** (หรือ Cmd+A บน Mac) เพื่อเลือกทั้งหมด แล้วลบทิ้ง
+17. เปิดไฟล์ [`firestore.rules`](./firestore.rules) ในโปรเจกต์นี้ คัดลอกเนื้อหาทั้งหมด แล้ววางแทนที่ในกล่องโค้ด
+18. กดปุ่ม **"Publish"** มุมขวาบน → ถ้ามีหน้าต่างยืนยัน กด **Publish** อีกครั้ง
+
+**ขั้นที่ 6 — ลงทะเบียนเว็บแอป แล้ว copy ค่า config**
+19. กดไอคอนรูปเฟือง ⚙️ ที่อยู่ข้างข้อความ **"Project Overview"** มุมซ้ายบนสุด → เลือก **"Project settings"**
+20. เลื่อนหน้าลงมาจนเจอหัวข้อ **"Your apps"** (ถ้ายังไม่มีแอปจะเห็นไอคอนเล็กๆ 3 แบบ: iOS / Android / Web `</>`) → กดไอคอน **`</>`** (เว็บ)
+21. ช่อง "App nickname" พิมพ์ชื่ออะไรก็ได้ เช่น `web` → **ไม่ต้องติ๊ก** ช่อง "Also set up Firebase Hosting" (เราใช้ GitHub Pages แทน) → กด **"Register app"**
+22. หน้าถัดไปจะโชว์โค้ดก้อนหนึ่งหน้าตาประมาณนี้ (ตัวเลข/ตัวอักษรจะไม่เหมือนตัวอย่าง):
+    ```js
+    const firebaseConfig = {
+      apiKey: "AIzaSyXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+      authDomain: "classroom-quest-xxxxx.firebaseapp.com",
+      projectId: "classroom-quest-xxxxx",
+      storageBucket: "classroom-quest-xxxxx.firebasestorage.app",
+      messagingSenderId: "123456789012",
+      appId: "1:123456789012:web:abcdef1234567890",
+    };
+    ```
+    คัดลอกค่าทั้ง 6 บรรทัดนี้ (เฉพาะส่วนในเครื่องหมายคำพูด `"..."`) ไปวางแทนที่ placeholder แต่ละบรรทัดในไฟล์ [`js/firebase-config.js`](./js/firebase-config.js) ของโปรเจกต์นี้ (ส่งไฟล์ที่แก้แล้วกลับมาให้ผม commit+push ให้ได้เลย)
+23. กด **"Continue to console"** เพื่อปิดหน้านี้
+
+> ค่าพวกนี้เป็น public config ของแอป ไม่ใช่รหัสลับ — ความปลอดภัยจริงมาจาก Firestore Rules ในขั้นที่ 5
+
+## 2) สร้างบัญชีครู (ทำครั้งเดียว) — คู่มือละเอียด
+
+1. เมนูซ้าย → **Authentication** → แท็บ **"Users"** (อยู่แถวบนข้างๆ "Sign-in method")
+2. กดปุ่ม **"Add user"** มุมขวาบน → หน้าต่างเด้งขึ้นมาให้กรอก **Email** และ **Password** ของครู → กด **"Add user"**
+3. จะเห็นแถวใหม่โผล่ในตาราง มีคอลัมน์ **"User UID"** เป็นรหัสยาวๆ แบบ `aB3xZ9k2...` → เอาเมาส์ไปชี้ที่ค่านี้จะมีไอคอนคัดลอก (หรือลากเมาส์เลือกข้อความแล้ว Ctrl+C) คัดลอกเก็บไว้
+4. เมนูซ้าย → **Firestore Database** → แท็บ **"Data"**
+5. กดปุ่ม **"+ Start collection"** (หรือถ้ามี collection อื่นอยู่แล้ว จะเป็นปุ่ม **"+ Start collection"** เล็กๆ ที่คอลัมน์ซ้ายสุด)
+6. ช่อง **"Collection ID"** พิมพ์ `teachers` (ตัวเล็กทั้งหมด ตามนี้เป๊ะ) → กด **Next**
+7. ช่อง **"Document ID"** — วาง User UID ที่คัดลอกไว้จากข้อ 3 ลงไปแทนที่ (อย่าใช้ค่า Auto-ID ที่ระบบสุ่มให้)
+8. ส่วน **Field**: พิมพ์ `name`, Type เลือก `string`, Value พิมพ์ชื่อครู (ชื่ออะไรก็ได้ ไม่กระทบระบบ) → กด **Save**
+
+ขั้นตอนนี้คือสิ่งเดียวที่ทำให้บัญชีนี้ "เป็นครู" ในระบบ (Firestore Rules เช็กจาก path `teachers/{uid}` นี้)
+ถ้าต้องการเพิ่มครูอีกคน ทำซ้ำข้อ 1-8 ด้วยอีเมลใหม่ (ข้อ 5 จะกลายเป็นกดที่ collection `teachers` ที่มีอยู่แล้ว แล้วกด **"+ Add document"** แทน)
+
+**ทดสอบว่าเสร็จสมบูรณ์**: เปิดลิงก์เว็บ ต่อท้ายด้วย `#teacher` → ใส่อีเมล/รหัสผ่านที่สร้างไว้ → ถ้าเข้า dashboard ได้ (ไม่เด้งกลับพร้อม toast "บัญชีนี้ไม่มีสิทธิ์ครู") แปลว่าถูกต้องครบทุกขั้นแล้ว
 
 ## 3) เผยแพร่เว็บผ่าน GitHub Pages
 
