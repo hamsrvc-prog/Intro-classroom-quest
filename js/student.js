@@ -1,5 +1,5 @@
 import {
-  auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where, limit,
+  auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
   getDocs, serverTimestamp, increment, setDoc,
 } from "./db.js";
 import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js";
@@ -123,42 +123,56 @@ export async function renderStudentHome(studentId) {
 
 /** ------------------------------------------------------------------ check-in card */
 
-async function renderCheckinCard(container, studentRef, student, studentId) {
+const MAX_SESSIONS_PER_DAY = 2;
+
+/** ดึงรายการเช็คอินทั้งหมดของวันนี้ (อาจมีได้สูงสุด 2 ครั้ง สำหรับวิชาที่เรียน 2 คาบ/วัน) */
+async function getTodaySessions(studentId) {
   const today = todayStr();
-  if (student.lastCheckinDate === today) {
-    const q = query(
-      collection(db, "checkins"),
-      where("studentId", "==", studentId),
-      where("dateStr", "==", today),
-      limit(1)
-    );
-    const snap = await getDocs(q);
+  const q = query(
+    collection(db, "checkins"),
+    where("studentId", "==", studentId),
+    where("dateStr", "==", today)
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => d.data()).sort((a, b) => (a.sessionNo || 1) - (b.sessionNo || 1));
+}
+
+async function renderCheckinCard(container, studentRef, student, studentId) {
+  const sessions = await getTodaySessions(studentId);
+  container.innerHTML = "";
+
+  for (const c of sessions) {
     const tpl = document.getElementById("tpl-checkin-done");
     const node = tpl.content.cloneNode(true);
-    if (!snap.empty) {
-      const c = snap.docs[0].data();
-      const thumbEl = slot(node, "thumb");
-      if (c.photo) thumbEl.src = c.photo;
-      else thumbEl.style.display = "none";
-      slot(node, "time").textContent = c.timestamp ? formatDateTime(c.timestamp) : "วันนี้";
-      const statusEl = slot(node, "status");
-      if (c.manualByTeacher) {
-        statusEl.textContent = "✅ ครูเช็คให้";
-        statusEl.className = "pill pill-neutral";
-      } else {
-        statusEl.textContent = c.flagged ? "⚠️ รอตรวจสอบ" : "✅ สำเร็จ";
-        statusEl.className = "pill " + (c.flagged ? "pill-warn" : "pill-good");
-      }
+    const thumbEl = slot(node, "thumb");
+    if (c.photo) thumbEl.src = c.photo;
+    else thumbEl.style.display = "none";
+    slot(node, "title").textContent =
+      sessions.length > 1 ? `เช็คชื่อแล้ว (คาบที่ ${c.sessionNo || 1})` : "เช็คชื่อวันนี้แล้ว";
+    slot(node, "time").textContent = c.timestamp ? formatDateTime(c.timestamp) : "วันนี้";
+    const statusEl = slot(node, "status");
+    if (c.manualByTeacher) {
+      statusEl.textContent = "✅ ครูเช็คให้";
+      statusEl.className = "pill pill-neutral";
+    } else {
+      statusEl.textContent = c.flagged ? "⚠️ รอตรวจสอบ" : "✅ สำเร็จ";
+      statusEl.className = "pill " + (c.flagged ? "pill-warn" : "pill-good");
     }
-    container.innerHTML = "";
     container.appendChild(node);
-  } else {
+  }
+
+  if (sessions.length < MAX_SESSIONS_PER_DAY) {
     const tpl = document.getElementById("tpl-checkin-todo");
     const node = tpl.content.cloneNode(true);
+    if (sessions.length > 0) {
+      const nextSessionNo = sessions.length + 1;
+      slot(node, "title").textContent = `เช็คชื่อคาบที่ ${nextSessionNo}`;
+      slot(node, "sub").textContent = "บางวิชาเรียน 2 คาบ/วัน ถ่ายรูปยืนยันตัวตนอีกครั้งพร้อมโค้ดประจำวัน";
+      slot(node, "btn").textContent = `📸 เช็คชื่อคาบที่ ${nextSessionNo}`;
+    }
     node.querySelector('[data-action="open-checkin"]').addEventListener("click", () => {
       openCheckinFlow(studentRef, student, studentId);
     });
-    container.innerHTML = "";
     container.appendChild(node);
   }
 }
@@ -238,12 +252,17 @@ function openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId) {
     btn.disabled = true;
     btn.textContent = "กำลังบันทึก…";
     try {
-      const { flagged, newStreak } = await writeCheckin(studentRef, studentId, student, dataUrl, hash, code, cfg);
+      const { flagged, newStreak, sessionNo, isFirstSessionToday } = await writeCheckin(
+        studentRef, studentId, student, dataUrl, hash, code, cfg
+      );
       closeModal(backdrop);
+      const sessionLabel = sessionNo > 1 ? `คาบที่ ${sessionNo} ` : "";
       toast(
         flagged
-          ? `บันทึกแล้ว แต่ระบบตั้งข้อสังเกตไว้ให้ครูตรวจสอบ (🔥 ${newStreak} วัน)`
-          : `เช็คชื่อสำเร็จ! 🔥 ต่อเนื่อง ${newStreak} วัน · +5 คะแนน`
+          ? `บันทึกแล้ว แต่ระบบตั้งข้อสังเกตไว้ให้ครูตรวจสอบ (${sessionLabel}🔥 ${newStreak} วัน)`
+          : isFirstSessionToday
+            ? `เช็คชื่อสำเร็จ! 🔥 ต่อเนื่อง ${newStreak} วัน · +5 คะแนน`
+            : `เช็คชื่อ${sessionLabel}สำเร็จ! +5 คะแนน`
       );
       goto("");
     } catch (err) {
@@ -300,6 +319,13 @@ async function writeCheckin(studentRef, studentId, student, photoDataUrl, hash, 
   const classId = student.classId;
   const flagReasons = [];
 
+  const sessionsSoFar = (await getTodaySessions(studentId)).length;
+  if (sessionsSoFar >= MAX_SESSIONS_PER_DAY) {
+    throw new Error(`เช็คชื่อครบ ${MAX_SESSIONS_PER_DAY} คาบของวันนี้แล้ว`);
+  }
+  const sessionNo = sessionsSoFar + 1;
+  const isFirstSessionToday = sessionsSoFar === 0;
+
   const hashRef = doc(db, "checkinHashes", hash);
   const hashSnap = await getDoc(hashRef);
   if (hashSnap.exists()) {
@@ -311,6 +337,7 @@ async function writeCheckin(studentRef, studentId, student, photoDataUrl, hash, 
     studentId,
     classId,
     dateStr,
+    sessionNo,
     timestamp: serverTimestamp(),
     photo: photoDataUrl,
     code,
@@ -344,15 +371,17 @@ async function writeCheckin(studentRef, studentId, student, photoDataUrl, hash, 
     await updateDoc(checkinRef, { flagged: true, flagReasons });
   }
 
-  const newStreak = nextStreak(student.lastCheckinDate, student.streak, dateStr);
-  await updateDoc(studentRef, {
-    lastCheckinDate: dateStr,
-    streak: newStreak,
-    totalPoints: increment(5),
-    lastActiveAt: serverTimestamp(),
-  });
+  const newStreak = isFirstSessionToday
+    ? nextStreak(student.lastCheckinDate, student.streak, dateStr)
+    : student.streak || 0;
+  const updates = { totalPoints: increment(5), lastActiveAt: serverTimestamp() };
+  if (isFirstSessionToday) {
+    updates.lastCheckinDate = dateStr;
+    updates.streak = newStreak;
+  }
+  await updateDoc(studentRef, updates);
 
-  return { flagged: flagReasons.length > 0, newStreak };
+  return { flagged: flagReasons.length > 0, newStreak, sessionNo, isFirstSessionToday };
 }
 
 /** ------------------------------------------------------------------ mission list */

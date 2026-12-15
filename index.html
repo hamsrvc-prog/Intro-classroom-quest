@@ -85,7 +85,7 @@
     <div class="flex-gap" style="align-items:center;">
       <img data-slot="thumb" style="width:52px;height:52px;border-radius:10px;object-fit:cover;" alt="รูปเช็คอิน">
       <div>
-        <strong>เช็คชื่อวันนี้แล้ว</strong>
+        <strong data-slot="title">เช็คชื่อวันนี้แล้ว</strong>
         <div class="text-sm muted" data-slot="time">—</div>
       </div>
     </div>
@@ -96,10 +96,10 @@
 <template id="tpl-checkin-todo">
   <div class="card-row">
     <div>
-      <strong>ยังไม่ได้เช็คชื่อวันนี้</strong>
-      <div class="text-sm muted">ถ่ายรูปยืนยันตัวตน พร้อมโค้ดประจำวัน</div>
+      <strong data-slot="title">ยังไม่ได้เช็คชื่อวันนี้</strong>
+      <div class="text-sm muted" data-slot="sub">ถ่ายรูปยืนยันตัวตน พร้อมโค้ดประจำวัน</div>
     </div>
-    <button class="btn btn-primary" data-action="open-checkin">📸 เช็คชื่อ</button>
+    <button class="btn btn-primary" data-action="open-checkin" data-slot="btn">📸 เช็คชื่อ</button>
   </div>
 </template>
 
@@ -202,6 +202,7 @@
   <div>
     <div class="tabs" data-slot="tabs">
       <div class="tab active" data-tab="overview">ภาพรวม</div>
+      <div class="tab" data-tab="attendance">สรุปการเช็คชื่อ</div>
       <div class="tab" data-tab="alerts">แจ้งเตือน</div>
       <div class="tab" data-tab="classes">ห้องเรียน</div>
       <div class="tab" data-tab="missions">ภารกิจ</div>

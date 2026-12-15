@@ -7,6 +7,7 @@ import { todayStr, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, esca
 
 let currentData = null;
 let currentTab = "overview";
+const MAX_SESSIONS_PER_DAY = 2;
 
 /** ------------------------------------------------------------------ login */
 
@@ -48,6 +49,7 @@ export async function renderTeacherLogin() {
 
 const tabRenderers = {
   overview: renderOverviewPanel,
+  attendance: renderAttendancePanel,
   alerts: renderAlertsPanel,
   classes: renderClassesPanel,
   missions: renderMissionsPanel,
@@ -114,8 +116,10 @@ async function loadData() {
   const todaySnap = await getDocs(query(collection(db, "checkins"), where("dateStr", "==", today)));
   const todayCheckins = {};
   todaySnap.forEach((d) => {
-    todayCheckins[d.data().studentId] = { id: d.id, ...d.data() };
+    const data = { id: d.id, ...d.data() };
+    (todayCheckins[data.studentId] ??= []).push(data);
   });
+  Object.values(todayCheckins).forEach((list) => list.sort((a, b) => (a.sessionNo || 1) - (b.sessionNo || 1)));
 
   const flagsSnap = await getDocs(query(collection(db, "checkins"), where("flagged", "==", true)));
   const flags = flagsSnap.docs
@@ -123,17 +127,24 @@ async function loadData() {
     .sort((a, b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0))
     .slice(0, 60);
 
+  const allCheckinsSnap = await getDocs(collection(db, "checkins"));
+  const attendanceCounts = {};
+  allCheckinsSnap.forEach((d) => {
+    const sid = d.data().studentId;
+    attendanceCounts[sid] = (attendanceCounts[sid] || 0) + 1;
+  });
+
   const cfgRef = doc(db, "config", "app");
   const cfgSnap = await getDoc(cfgRef);
   let cfg;
   if (cfgSnap.exists()) {
     cfg = cfgSnap.data();
   } else {
-    cfg = { checkinSalt: randomSalt(), checkinStart: null, checkinEnd: null, inactivityDays: 3 };
+    cfg = { checkinSalt: randomSalt(), checkinStart: null, checkinEnd: null, inactivityDays: 3, minAttendancePct: 80 };
     await setDoc(cfgRef, cfg);
   }
 
-  return { classes, students, missions, flags, todayCheckins, cfg, authMap };
+  return { classes, students, missions, flags, todayCheckins, attendanceCounts, cfg, authMap };
 }
 
 function relativeTime(ms) {
@@ -162,16 +173,23 @@ function renderOverviewPanel(panel, data) {
       const list = students.filter((s) => s.classId === cls.id);
       const rows = list
         .map((s) => {
-          const chk = todayCheckins[s.id];
+          const sessions = todayCheckins[s.id] || [];
           let statusPill;
-          if (!chk) {
-            statusPill = `<span class="pill pill-bad">ยังไม่เช็คอิน</span> <button class="btn btn-sm" data-manual-checkin="${s.id}" data-name="${escapeHtml(s.name)}">เช็คชื่อแทน</button>`;
-          } else if (chk.manualByTeacher) {
-            statusPill = `<span class="pill pill-neutral">✅ ครูเช็คแทน</span>`;
-          } else if (chk.flagged) {
+          if (sessions.length === 0) {
+            statusPill = `<span class="pill pill-bad">ยังไม่เช็คอิน</span>`;
+          } else if (sessions.some((c) => c.flagged)) {
             statusPill = `<span class="pill pill-warn">⚠️ น่าสงสัย</span>`;
+          } else if (sessions.every((c) => c.manualByTeacher)) {
+            statusPill = `<span class="pill pill-neutral">✅ ครูเช็คแทน</span>`;
           } else {
             statusPill = `<span class="pill pill-good">✅ สำเร็จ</span>`;
+          }
+          if (sessions.length > 1) {
+            statusPill += ` <span class="text-sm muted">(${sessions.length} ครั้งวันนี้)</span>`;
+          }
+          if (sessions.length < MAX_SESSIONS_PER_DAY) {
+            const label = sessions.length > 0 ? `เช็คชื่อแทน (คาบที่ ${sessions.length + 1})` : "เช็คชื่อแทน";
+            statusPill += ` <button class="btn btn-sm" data-manual-checkin="${s.id}" data-name="${escapeHtml(s.name)}">${label}</button>`;
           }
 
           const lastMs = s.lastActiveAt?.seconds ? s.lastActiveAt.seconds * 1000 : null;
@@ -217,12 +235,19 @@ function renderOverviewPanel(panel, data) {
 
 async function manualCheckin(studentId, student) {
   const dateStr = todayStr();
+  const sessionsSoFar = (currentData?.todayCheckins?.[studentId] || []).length;
+  if (sessionsSoFar >= MAX_SESSIONS_PER_DAY) {
+    throw new Error(`เช็คชื่อครบ ${MAX_SESSIONS_PER_DAY} คาบของวันนี้แล้ว`);
+  }
+  const sessionNo = sessionsSoFar + 1;
+  const isFirstSessionToday = sessionsSoFar === 0;
   const authData = currentData?.authMap?.[studentId];
   await addDoc(collection(db, "checkins"), {
     uid: authData?.claimedUid || auth.currentUser.uid,
     studentId,
     classId: student.classId,
     dateStr,
+    sessionNo,
     timestamp: serverTimestamp(),
     photo: null,
     code: null,
@@ -231,14 +256,59 @@ async function manualCheckin(studentId, student) {
     flagReasons: [],
     manualByTeacher: true,
   });
-  const newStreak = nextStreak(student.lastCheckinDate, student.streak, dateStr);
   // ไม่แตะ lastActiveAt ตรงนี้ เพราะเป็นครูที่กดแทน ไม่ใช่เด็กเข้าแอปเอง
   // (ไม่งั้นจะไปบดบังการแจ้งเตือน "ไม่ใช้งาน" ที่ควรสะท้อนพฤติกรรมจริงของเด็ก)
-  await updateDoc(doc(db, "students", studentId), {
-    lastCheckinDate: dateStr,
-    streak: newStreak,
-    totalPoints: increment(5),
-  });
+  const updates = { totalPoints: increment(5) };
+  if (isFirstSessionToday) {
+    updates.lastCheckinDate = dateStr;
+    updates.streak = nextStreak(student.lastCheckinDate, student.streak, dateStr);
+  }
+  await updateDoc(doc(db, "students", studentId), updates);
+}
+
+/** ------------------------------------------------------------------ attendance */
+
+function renderAttendancePanel(panel, data) {
+  const { classes, students, attendanceCounts, cfg } = data;
+  const minPct = cfg.minAttendancePct ?? 80;
+
+  if (classes.length === 0) {
+    panel.innerHTML = `<div class="empty-state">ยังไม่มีห้องเรียน ไปที่แท็บ "ห้องเรียน" เพื่อสร้างห้องแรก</div>`;
+    return;
+  }
+
+  panel.innerHTML = classes
+    .map((cls) => {
+      const termWeeks = cls.termWeeks ?? 18;
+      const sessionsPerWeek = cls.sessionsPerWeek ?? 2;
+      const expected = termWeeks * sessionsPerWeek;
+      const list = students.filter((s) => s.classId === cls.id);
+      const rows = list
+        .map((s) => {
+          const actual = attendanceCounts[s.id] || 0;
+          const pct = expected > 0 ? Math.round((actual / expected) * 100) : 0;
+          const below = pct < minPct;
+          return `<tr>
+            <td>${escapeHtml(s.name)}</td>
+            <td>${actual} / ${expected}</td>
+            <td>
+              <span class="pill ${below ? "pill-bad" : "pill-good"}">${pct}%</span>
+              ${below ? '<span class="text-sm" style="color:var(--bad);">⚠️ ต่ำกว่าเกณฑ์</span>' : ""}
+            </td>
+          </tr>`;
+        })
+        .join("");
+
+      return `<div class="card">
+        <h2>${escapeHtml(cls.name)}${cls.subject ? " · " + escapeHtml(cls.subject) : ""}</h2>
+        <p class="text-sm muted">เทอมนี้ ${termWeeks} สัปดาห์ × ${sessionsPerWeek} ครั้ง/สัปดาห์ = คาดหวัง ${expected} ครั้ง · เกณฑ์ขั้นต่ำ ${minPct}%</p>
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>ชื่อ</th><th>เช็คชื่อแล้ว / คาดหวัง</th><th>% เข้าเรียน</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="3" class="muted">ยังไม่มีนักเรียนในห้องนี้</td></tr>'}</tbody>
+        </table></div>
+      </div>`;
+    })
+    .join("");
 }
 
 /** ------------------------------------------------------------------ alerts */
@@ -280,6 +350,7 @@ function renderAlertsPanel(panel, data) {
             <div class="text-sm muted">${f.dateStr} · ${(f.flagReasons || []).map(escapeHtml).join(", ")}</div>
           </div>
         </div>
+        <button class="btn btn-sm btn-danger" data-del-flag="${f.id}" data-name="${escapeHtml(s?.name || "")}">ลบ (ยกเลิกเช็คอินนี้)</button>
       </div>`;
         })
         .join("")
@@ -296,6 +367,28 @@ function renderAlertsPanel(panel, data) {
       slot(backdrop, "full").src = img.src;
     });
   });
+
+  panel.querySelectorAll("[data-del-flag]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const name = btn.dataset.name || "นักเรียนคนนี้";
+      if (
+        !confirm(
+          `ลบเช็คอินนี้ของ "${name}" ออกจากระบบ? การลบจะทำให้ไม่นับเช็คอินครั้งนี้ในสรุปการเช็คชื่อ ` +
+            `แต่คะแนน/สตรีคที่ให้ไปแล้วจะไม่ถูกดึงคืนอัตโนมัติ (ถ้าต้องการ ให้ไปปรับคะแนนนักเรียนเอง)`
+        )
+      )
+        return;
+      btn.disabled = true;
+      try {
+        await deleteDoc(doc(db, "checkins", btn.dataset.delFlag));
+        toast("ลบเช็คอินที่น่าสงสัยแล้ว");
+        refreshAndRerender("alerts");
+      } catch (err) {
+        toast("ลบไม่สำเร็จ: " + err.message);
+        btn.disabled = false;
+      }
+    });
+  });
 }
 
 /** ------------------------------------------------------------------ classes */
@@ -308,23 +401,31 @@ function renderClassesPanel(panel, data) {
       <form data-form="add-class">
         <label class="field"><span>ชื่อห้อง</span><input class="input" name="name" required placeholder="เช่น ม.1/1"></label>
         <label class="field"><span>วิชา (ถ้ามี)</span><input class="input" name="subject" placeholder="เช่น วิทยาศาสตร์"></label>
+        <label class="field"><span>จำนวนสัปดาห์ในเทอม</span><input class="input" type="number" name="termWeeks" min="1" value="18" placeholder="ปวช=18, ปวส=15" required></label>
+        <label class="field"><span>เช็คชื่อกี่ครั้ง/สัปดาห์</span><input class="input" type="number" name="sessionsPerWeek" min="1" max="2" value="2" required></label>
         <button class="btn btn-primary" type="submit">เพิ่มห้อง</button>
       </form>
     </div>
     <div class="card">
       <h2>ห้องเรียนทั้งหมด</h2>
+      <p class="text-sm muted">กำหนดจำนวนสัปดาห์/เทอม และจำนวนครั้งเช็คชื่อต่อสัปดาห์ของแต่ละห้อง เพื่อคำนวณ % การเข้าเรียนในแท็บ "สรุปการเช็คชื่อ"</p>
       <div class="table-wrap"><table class="data">
-        <thead><tr><th>ชื่อห้อง</th><th>วิชา</th><th>จำนวนนักเรียน</th><th></th></tr></thead>
+        <thead><tr><th>ชื่อห้อง</th><th>วิชา</th><th>จำนวนนักเรียน</th><th>สัปดาห์/เทอม</th><th>ครั้ง/สัปดาห์</th><th></th></tr></thead>
         <tbody>${
           classes
             .map((c) => {
               const count = students.filter((s) => s.classId === c.id).length;
               return `<tr>
             <td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.subject || "—")}</td><td>${count}</td>
-            <td><button class="btn btn-sm btn-danger" data-del-class="${c.id}" data-count="${count}">ลบ</button></td>
+            <td><input class="input" type="number" min="1" style="width:70px;" data-term-weeks="${c.id}" value="${c.termWeeks ?? 18}"></td>
+            <td><input class="input" type="number" min="1" max="2" style="width:60px;" data-sessions-week="${c.id}" value="${c.sessionsPerWeek ?? 2}"></td>
+            <td class="flex-gap">
+              <button class="btn btn-sm" data-save-term="${c.id}">บันทึก</button>
+              <button class="btn btn-sm btn-danger" data-del-class="${c.id}" data-count="${count}">ลบ</button>
+            </td>
           </tr>`;
             })
-            .join("") || '<tr><td colspan="4" class="muted">ยังไม่มีห้องเรียน</td></tr>'
+            .join("") || '<tr><td colspan="6" class="muted">ยังไม่มีห้องเรียน</td></tr>'
         }</tbody>
       </table></div>
     </div>
@@ -381,10 +482,32 @@ function renderClassesPanel(panel, data) {
     await addDoc(collection(db, "classes"), {
       name: fd.get("name").trim(),
       subject: (fd.get("subject") || "").trim(),
+      termWeeks: Number(fd.get("termWeeks")) || 18,
+      sessionsPerWeek: Number(fd.get("sessionsPerWeek")) || 2,
       createdAt: serverTimestamp(),
     });
     toast("เพิ่มห้องเรียนแล้ว");
     refreshAndRerender("classes");
+  });
+
+  panel.querySelectorAll("[data-save-term]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const classId = btn.dataset.saveTerm;
+      const weeksInput = panel.querySelector(`[data-term-weeks="${classId}"]`);
+      const sessionsInput = panel.querySelector(`[data-sessions-week="${classId}"]`);
+      btn.disabled = true;
+      try {
+        await updateDoc(doc(db, "classes", classId), {
+          termWeeks: Number(weeksInput.value) || 18,
+          sessionsPerWeek: Number(sessionsInput.value) || 2,
+        });
+        toast("บันทึกค่าห้องเรียนแล้ว");
+        refreshAndRerender("classes");
+      } catch (err) {
+        toast("บันทึกไม่สำเร็จ: " + err.message);
+        btn.disabled = false;
+      }
+    });
   });
 
   panel.querySelectorAll("[data-del-class]").forEach((btn) => {
@@ -699,6 +822,7 @@ function renderSettingsPanel(panel, data) {
         <label class="field"><span>เริ่ม</span><input class="input" type="time" name="checkinStart" value="${cfg.checkinStart || ""}"></label>
         <label class="field"><span>สิ้นสุด</span><input class="input" type="time" name="checkinEnd" value="${cfg.checkinEnd || ""}"></label>
         <label class="field"><span>แจ้งเตือนถ้าไม่ใช้งานเกิน (วัน)</span><input class="input" type="number" name="inactivityDays" value="${cfg.inactivityDays || 3}" min="1"></label>
+        <label class="field"><span>เกณฑ์เข้าเรียนขั้นต่ำ (%)</span><input class="input" type="number" name="minAttendancePct" value="${cfg.minAttendancePct ?? 80}" min="1" max="100"></label>
         <button class="btn btn-primary" type="submit">บันทึก</button>
       </form>
     </div>
@@ -718,6 +842,7 @@ function renderSettingsPanel(panel, data) {
         checkinStart: fd.get("checkinStart") || null,
         checkinEnd: fd.get("checkinEnd") || null,
         inactivityDays: Number(fd.get("inactivityDays")) || 3,
+        minAttendancePct: Number(fd.get("minAttendancePct")) || 80,
         checkinSalt: cfg.checkinSalt,
       },
       { merge: true }
