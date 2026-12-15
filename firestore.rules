@@ -40,17 +40,29 @@ service cloud.firestore {
       allow write: if isTeacher();
     }
 
-    // ----- นักเรียน: doc ID คือรหัสนักเรียนจริง ครูเป็นคนเพิ่มรายชื่อ (roster) ไว้ล่วงหน้า -----
-    // นักเรียน "เคลม" บัญชีของตัวเองครั้งแรกด้วยการตั้ง claimedUid จาก null เป็น uid ของตัวเอง
-    // หลังจากนั้นมีแค่ uid เดิมเท่านั้นที่แก้ไขต่อได้ (กันคนอื่นสวมรอยจากเครื่องอื่น) หรือครูรีเซ็ตให้เป็น null ใหม่
+    // ----- โปรไฟล์นักเรียน (ชื่อ/ห้อง/คะแนน/สถิติ): อ่านได้ทุกคนที่ล็อกอิน (กระดานคะแนน) -----
+    // แก้ไขได้เฉพาะเจ้าของตัวจริงเท่านั้น โดยเช็คความเป็นเจ้าของจาก studentAuth (ไม่ใช่จากฟิลด์ในนี้)
+    // เพื่อไม่ให้ข้อมูลยืนยันตัวตนไปปนกับข้อมูลที่เปิดอ่านกว้างๆ
     match /students/{studentId} {
       allow read: if isSignedIn();
       allow create: if isTeacher();
       allow update: if isTeacher() ||
+        (isSignedIn() &&
+         get(/databases/$(database)/documents/studentAuth/$(studentId)).data.claimedUid == request.auth.uid);
+      allow delete: if isTeacher();
+    }
+
+    // ----- ข้อมูลยืนยันตัวตนของนักเรียน (PIN แฮช + ใครเคลมบัญชีนี้ไปแล้ว) -----
+    // อ่านได้เฉพาะครูเท่านั้น (ไม่เปิดให้แม้แต่เจ้าของอ่าน เพื่อไม่ให้แฮช PIN หลุดไปให้คนอื่นสุ่มงัดได้)
+    // การ "เคลม" บัญชีคือการเปลี่ยน claimedUid จาก null เป็น uid ของตัวเอง โดยต้องส่ง pinAttemptHash
+    // มาให้ตรงกับ pinHash ที่เก็บไว้เท่านั้น (เทียบกันฝั่งเซิร์ฟเวอร์ ไคลเอนต์ไม่เคยอ่านค่าจริงได้)
+    match /studentAuth/{studentId} {
+      allow read: if isTeacher();
+      allow create: if isTeacher();
+      allow update: if isTeacher() ||
         (isSignedIn() && resource.data.claimedUid == null &&
-         request.resource.data.claimedUid == request.auth.uid) ||
-        (isSignedIn() && resource.data.claimedUid == request.auth.uid &&
-         request.resource.data.claimedUid == request.auth.uid);
+         request.resource.data.claimedUid == request.auth.uid &&
+         request.resource.data.pinAttemptHash == resource.data.pinHash);
       allow delete: if isTeacher();
     }
 

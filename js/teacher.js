@@ -3,7 +3,7 @@ import {
   where, getDocs, serverTimestamp, signInWithEmailAndPassword, signOut,
 } from "./db.js";
 import { renderTopbar, slot, toast, openModal, goto } from "./app.js";
-import { todayStr, dailyCode, randomSalt, escapeHtml } from "./utils.js";
+import { todayStr, dailyCode, randomSalt, randomPin, sha256Hex, escapeHtml } from "./utils.js";
 
 let currentData = null;
 let currentTab = "overview";
@@ -104,6 +104,12 @@ async function loadData() {
   const students = studentsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const missions = missionsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
+  const authSnap = await getDocs(collection(db, "studentAuth"));
+  const authMap = {};
+  authSnap.forEach((d) => {
+    authMap[d.id] = d.data();
+  });
+
   const today = todayStr();
   const todaySnap = await getDocs(query(collection(db, "checkins"), where("dateStr", "==", today)));
   const todayCheckins = {};
@@ -127,7 +133,7 @@ async function loadData() {
     await setDoc(cfgRef, cfg);
   }
 
-  return { classes, students, missions, flags, todayCheckins, cfg };
+  return { classes, students, missions, flags, todayCheckins, cfg, authMap };
 }
 
 function relativeTime(ms) {
@@ -275,8 +281,9 @@ function renderClassesPanel(panel, data) {
     </div>
 
     <div class="card">
-      <h2>เพิ่ม/อัปเดตรายชื่อนักเรียน (ล็อกอินด้วยรหัสนี้)</h2>
-      <p class="text-sm muted">วาง 1 คนต่อบรรทัด รูปแบบ <code>รหัสนักเรียน,ชื่อ-นามสกุล</code> เช่น<br><code>64010123,สมชาย ใจดี</code></p>
+      <h2>เพิ่ม/อัปเดตรายชื่อนักเรียน (ล็อกอินด้วยรหัส + PIN)</h2>
+      <p class="text-sm muted">วาง 1 คนต่อบรรทัด รูปแบบ <code>รหัสนักเรียน,ชื่อ-นามสกุล</code> หรือใส่ PIN เองท้ายบรรทัดก็ได้ <code>รหัสนักเรียน,ชื่อ-นามสกุล,PIN</code><br>
+      ถ้าไม่ใส่ PIN ระบบจะสุ่มให้ 4 หลัก และโชว์ให้คัดลอกไปแจกหลังกดเพิ่ม (ดูย้อนหลังไม่ได้ เก็บไว้ให้ดี)</p>
       <form data-form="add-roster">
         <label class="field"><span>ห้องเรียน</span>
           <select class="input" name="classId" ${classes.length ? "required" : "disabled"}>
@@ -284,27 +291,33 @@ function renderClassesPanel(panel, data) {
           </select>
         </label>
         <label class="field"><span>รายชื่อ</span>
-          <textarea class="input" name="roster" rows="6" required placeholder="64010123,สมชาย ใจดี&#10;64010124,สมหญิง ดีใจ" ${classes.length ? "" : "disabled"}></textarea>
+          <textarea class="input" name="roster" rows="6" required placeholder="64010123,สมชาย ใจดี&#10;64010124,สมหญิง ดีใจ,5821" ${classes.length ? "" : "disabled"}></textarea>
         </label>
         <button class="btn btn-primary" type="submit" ${classes.length ? "" : "disabled"}>เพิ่ม/อัปเดตรายชื่อ</button>
       </form>
+      <div data-slot="roster-result" class="section-gap"></div>
     </div>
 
     <div class="card">
       <h2>รายชื่อนักเรียนทั้งหมด</h2>
+      <p class="text-sm muted">กันคนอื่นเข้าใช้ด้วยรหัสของเพื่อน: ต้องรู้ทั้งรหัสนักเรียน <strong>และ</strong> PIN ที่ครูแจกให้เท่านั้น แต่ละรหัสผูกกับเครื่องแรกที่ล็อกอินสำเร็จ</p>
       <div class="table-wrap"><table class="data">
         <thead><tr><th>รหัส</th><th>ชื่อ</th><th>ห้อง</th><th>สถานะ</th><th></th></tr></thead>
         <tbody>${
           students
             .map((s) => {
               const cls = classes.find((c) => c.id === s.classId);
-              const status = s.claimedUid
+              const claimed = !!data.authMap[s.id]?.claimedUid;
+              const status = claimed
                 ? '<span class="pill pill-good">เข้าใช้งานแล้ว</span>'
                 : '<span class="pill pill-neutral">ยังไม่เข้าใช้</span>';
               return `<tr>
             <td>${escapeHtml(s.id)}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(cls?.name || "—")}</td>
             <td>${status}</td>
-            <td>${s.claimedUid ? `<button class="btn btn-sm" data-reset-claim="${s.id}">รีเซ็ตอุปกรณ์</button>` : ""}</td>
+            <td class="flex-gap">
+              ${claimed ? `<button class="btn btn-sm" data-reset-claim="${s.id}">รีเซ็ตอุปกรณ์</button>` : ""}
+              <button class="btn btn-sm btn-ghost" data-reset-pin="${s.id}" data-name="${escapeHtml(s.name)}">รีเซ็ต PIN</button>
+            </td>
           </tr>`;
             })
             .join("") || '<tr><td colspan="5" class="muted">ยังไม่มีรายชื่อนักเรียน</td></tr>'
@@ -351,46 +364,70 @@ function renderClassesPanel(panel, data) {
     let added = 0;
     let updated = 0;
     let skipped = 0;
+    const generatedPins = []; // {studentId, name, pin}
     const btn = rosterForm.querySelector('button[type="submit"]');
     btn.disabled = true;
     btn.textContent = "กำลังบันทึก…";
     try {
       for (const line of lines) {
-        const idx = line.indexOf(",");
-        if (idx === -1) {
-          skipped++;
-          continue;
-        }
-        const studentId = line.slice(0, idx).trim();
-        const name = line.slice(idx + 1).trim();
+        const parts = line.split(",").map((p) => p.trim());
+        const [studentId, name, providedPin] = parts;
         if (!studentId || !name) {
           skipped++;
           continue;
         }
         const ref = doc(db, "students", studentId);
         const existing = await getDoc(ref);
+
         if (existing.exists()) {
           await updateDoc(ref, { name, classId });
           updated++;
+          if (providedPin) {
+            const pinHash = await sha256Hex(providedPin + ":" + studentId);
+            await setDoc(
+              doc(db, "studentAuth", studentId),
+              { pinHash, claimedUid: null, claimedAt: null },
+              { merge: true }
+            );
+            generatedPins.push({ studentId, name, pin: providedPin });
+          }
         } else {
           await setDoc(ref, {
             name,
             classId,
-            claimedUid: null,
-            claimedAt: null,
             totalPoints: 0,
             streak: 0,
             lastCheckinDate: null,
             lastActiveAt: null,
             createdAt: serverTimestamp(),
           });
+          const pin = providedPin || randomPin();
+          const pinHash = await sha256Hex(pin + ":" + studentId);
+          await setDoc(doc(db, "studentAuth", studentId), { pinHash, claimedUid: null, claimedAt: null });
+          generatedPins.push({ studentId, name, pin });
           added++;
         }
       }
       toast(`เพิ่มใหม่ ${added} คน · อัปเดต ${updated} คน${skipped ? " · ข้าม " + skipped + " บรรทัดที่รูปแบบไม่ถูกต้อง" : ""}`);
-      refreshAndRerender("classes");
+
+      const resultEl = panel.querySelector('[data-slot="roster-result"]');
+      if (resultEl && generatedPins.length) {
+        resultEl.innerHTML = `
+          <div class="card" style="background:var(--accent-dim);border-color:var(--accent);">
+            <h2>⚠️ คัดลอก PIN เหล่านี้ไปแจกตอนนี้เลย (ดูย้อนหลังไม่ได้อีก)</h2>
+            <div class="table-wrap"><table class="data">
+              <thead><tr><th>รหัส</th><th>ชื่อ</th><th>PIN</th></tr></thead>
+              <tbody>${generatedPins
+                .map((g) => `<tr><td>${escapeHtml(g.studentId)}</td><td>${escapeHtml(g.name)}</td><td style="font-weight:700;">${escapeHtml(g.pin)}</td></tr>`)
+                .join("")}</tbody>
+            </table></div>
+          </div>`;
+      } else {
+        refreshAndRerender("classes");
+      }
     } catch (err) {
       toast("เกิดข้อผิดพลาด: " + err.message);
+    } finally {
       btn.disabled = false;
       btn.textContent = "เพิ่ม/อัปเดตรายชื่อ";
     }
@@ -398,9 +435,21 @@ function renderClassesPanel(panel, data) {
 
   panel.querySelectorAll("[data-reset-claim]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm("รีเซ็ตอุปกรณ์ของนักเรียนคนนี้? เขาจะต้องกรอกรหัสใหม่อีกครั้งในเครื่องใหม่")) return;
-      await updateDoc(doc(db, "students", btn.dataset.resetClaim), { claimedUid: null, claimedAt: null });
+      if (!confirm("รีเซ็ตอุปกรณ์ของนักเรียนคนนี้? เขาจะต้องกรอกรหัส+PIN เดิมใหม่อีกครั้งในเครื่องใหม่")) return;
+      await updateDoc(doc(db, "studentAuth", btn.dataset.resetClaim), { claimedUid: null, claimedAt: null });
       toast("รีเซ็ตอุปกรณ์แล้ว");
+      refreshAndRerender("classes");
+    });
+  });
+
+  panel.querySelectorAll("[data-reset-pin]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const studentId = btn.dataset.resetPin;
+      if (!confirm(`สุ่ม PIN ใหม่ให้ ${btn.dataset.name}? อุปกรณ์เดิม (ถ้าเคยล็อกอินแล้ว) จะต้องล็อกอินใหม่ด้วย PIN นี้`)) return;
+      const pin = randomPin();
+      const pinHash = await sha256Hex(pin + ":" + studentId);
+      await setDoc(doc(db, "studentAuth", studentId), { pinHash, claimedUid: null, claimedAt: null });
+      window.prompt(`PIN ใหม่ของ ${btn.dataset.name} (คัดลอกไปแจกตอนนี้เลย ดูย้อนหลังไม่ได้)`, pin);
       refreshAndRerender("classes");
     });
   });

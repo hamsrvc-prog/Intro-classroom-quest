@@ -5,7 +5,7 @@ import {
 import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js";
 import {
   todayStr, timeHHMM, formatDateTime, withinWindow, dailyCode, resizeImage,
-  averageHash, escapeHtml,
+  averageHash, escapeHtml, sha256Hex,
 } from "./utils.js";
 
 /** ------------------------------------------------------------------ onboarding */
@@ -19,8 +19,9 @@ export async function renderOnboarding() {
   const form = node.querySelector('[data-form="lookup"]');
   const errEl = slot(node, "lookup-error");
   const confirmBlock = slot(node, "confirm-block");
+  const pinForm = node.querySelector('[data-form="pin"]');
+  const pinErrEl = slot(node, "pin-error");
   let foundId = null;
-  let foundData = null;
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -40,17 +41,14 @@ export async function renderOnboarding() {
         return;
       }
       const data = snap.data();
-      const myUid = auth.currentUser.uid;
-      if (data.claimedUid && data.claimedUid !== myUid) {
-        errEl.textContent = "รหัสนี้เข้าสู่ระบบจากอีกเครื่องไปแล้ว ถ้าเป็นเครื่องของคุณเอง ให้ครูช่วยรีเซ็ตอุปกรณ์ให้";
-        return;
-      }
       foundId = studentId;
-      foundData = data;
       const classSnap = await getDoc(doc(db, "classes", data.classId));
       slot(node, "confirm-name").textContent = data.name;
       slot(node, "confirm-class").textContent = classSnap.exists() ? classSnap.data().name : "—";
+      pinErrEl.textContent = "";
+      pinForm.reset();
       confirmBlock.style.display = "block";
+      pinForm.querySelector('[name="pin"]').focus();
     } catch (err) {
       errEl.textContent = "เกิดข้อผิดพลาด: " + err.message;
     } finally {
@@ -65,22 +63,28 @@ export async function renderOnboarding() {
     form.querySelector('[name="studentId"]').focus();
   });
 
-  node.querySelector('[data-action="confirm-login"]').addEventListener("click", async (e) => {
-    const btn = e.currentTarget;
+  pinForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    pinErrEl.textContent = "";
+    const fd = new FormData(pinForm);
+    const pin = String(fd.get("pin") || "").trim();
+    const btn = pinForm.querySelector('button[type="submit"]');
     btn.disabled = true;
     btn.textContent = "กำลังเข้าสู่ระบบ…";
     try {
       const uid = auth.currentUser.uid;
-      const ref = doc(db, "students", foundId);
-      if (!foundData.claimedUid) {
-        await updateDoc(ref, { claimedUid: uid, claimedAt: serverTimestamp(), lastActiveAt: serverTimestamp() });
-      }
+      const pinAttemptHash = await sha256Hex(pin + ":" + foundId);
+      await updateDoc(doc(db, "studentAuth", foundId), {
+        claimedUid: uid,
+        claimedAt: serverTimestamp(),
+        pinAttemptHash,
+      });
       rememberStudentId(uid, foundId);
       goto("");
     } catch (err) {
-      toast("เข้าสู่ระบบไม่สำเร็จ: " + err.message);
+      pinErrEl.textContent = "เข้าสู่ระบบไม่สำเร็จ: PIN ไม่ถูกต้อง หรือรหัสนี้ถูกใช้ที่เครื่องอื่นไปแล้ว กรุณาตรวจสอบกับครู";
       btn.disabled = false;
-      btn.textContent = "ใช่ ฉันคือคนนี้ เข้าสู่ระบบ";
+      btn.textContent = "เข้าสู่ระบบ";
     }
   });
 

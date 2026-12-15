@@ -1,6 +1,6 @@
 import {
   auth, db, doc, getDoc, setDoc, onAuthStateChanged, signInAnonymously, signOut,
-  configLooksUnset, collection, query, where, limit, getDocs,
+  configLooksUnset,
 } from "./db.js";
 import { renderOnboarding, renderStudentHome } from "./student.js";
 import { renderTeacherLogin, renderTeacherDash } from "./teacher.js";
@@ -107,19 +107,17 @@ async function route() {
   }
 }
 
+/**
+ * หาว่าเครื่องนี้เคยล็อกอินเป็นนักเรียนคนไหนไว้ (จาก localStorage เท่านั้น)
+ * ข้อมูลการเคลมบัญชีจริงอยู่ใน studentAuth ซึ่งนักเรียนอ่านเองไม่ได้ (กัน PIN หลุด)
+ * จึงไม่มีทาง query ย้อนกลับได้ถ้า localStorage ถูกล้าง - ต้องกรอกรหัส+PIN ใหม่ (ตั้งใจ)
+ */
 export async function findMyStudentId(uid) {
   const cached = localStorage.getItem("cq_studentId_" + uid);
   if (cached) {
     const d = await getDoc(doc(db, "students", cached));
-    if (d.exists() && d.data().claimedUid === uid) return cached;
+    if (d.exists()) return cached;
     localStorage.removeItem("cq_studentId_" + uid);
-  }
-  const q = query(collection(db, "students"), where("claimedUid", "==", uid), limit(1));
-  const snap = await getDocs(q);
-  if (!snap.empty) {
-    const id = snap.docs[0].id;
-    rememberStudentId(uid, id);
-    return id;
   }
   return null;
 }

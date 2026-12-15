@@ -42,10 +42,17 @@
         <p style="font-weight:700;font-size:1.1rem;" data-slot="confirm-name">—</p>
         <p class="text-sm muted" data-slot="confirm-class">—</p>
       </div>
-      <div class="flex-gap" style="margin-top:10px;">
-        <button class="btn btn-ghost" data-action="not-me" type="button">ไม่ใช่ฉัน</button>
-        <button class="btn btn-primary" data-action="confirm-login" type="button" style="flex:1;">ใช่ ฉันคือคนนี้ เข้าสู่ระบบ</button>
-      </div>
+      <form data-form="pin">
+        <label class="field" style="margin-top:12px;">
+          <span>PIN 4 หลัก (ครูเป็นคนแจ้งให้)</span>
+          <input class="input" name="pin" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="••••" autocomplete="off">
+        </label>
+        <div data-slot="pin-error" class="text-sm" style="color:var(--bad);margin-bottom:10px;"></div>
+        <div class="flex-gap">
+          <button class="btn btn-ghost" data-action="not-me" type="button">ไม่ใช่ฉัน</button>
+          <button class="btn btn-primary" type="submit" style="flex:1;">เข้าสู่ระบบ</button>
+        </div>
+      </form>
     </div>
     <p class="muted text-sm" style="margin-top:14px;">สำหรับครู <a href="#teacher" data-nav="teacher">เข้าสู่ระบบที่นี่</a></p>
   </div>

@@ -53,6 +53,17 @@ export function randomSalt() {
     .join("");
 }
 
+/** แฮช SHA-256 ของข้อความ -> hex string (ใช้กับ PIN ของนักเรียน ไม่เก็บ PIN จริงไว้ที่ไหนเลย) */
+export async function sha256Hex(str) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** สุ่ม PIN 4 หลัก สำหรับแจกนักเรียน (เก็บแค่แฮชไว้ในระบบ ตัวเลขจริงแสดงให้ครูครั้งเดียวตอนสร้าง) */
+export function randomPin() {
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
 /**
  * ย่อรูปจาก dataURL ต้นฉบับให้เล็กลง (จำกัดความกว้าง + บีบคุณภาพ JPEG)
  * เพื่อให้เก็บเป็น base64 ใน Firestore ได้โดยไม่เกินขนาดเอกสาร (1 MiB)
