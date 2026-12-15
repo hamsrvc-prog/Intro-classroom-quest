@@ -111,10 +111,10 @@ export async function findMyStudentId(uid) {
   const cached = localStorage.getItem("cq_studentId_" + uid);
   if (cached) {
     const d = await getDoc(doc(db, "students", cached));
-    if (d.exists()) return cached;
+    if (d.exists() && d.data().claimedUid === uid) return cached;
     localStorage.removeItem("cq_studentId_" + uid);
   }
-  const q = query(collection(db, "students"), where("uid", "==", uid), limit(1));
+  const q = query(collection(db, "students"), where("claimedUid", "==", uid), limit(1));
   const snap = await getDocs(q);
   if (!snap.empty) {
     const id = snap.docs[0].id;

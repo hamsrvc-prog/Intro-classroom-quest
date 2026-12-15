@@ -26,19 +26,27 @@
 
 <template id="tpl-onboarding">
   <div class="card" style="max-width:420px;margin:40px auto 0;">
-    <h2>เริ่มใช้งาน</h2>
-    <p class="muted text-sm">เลือกห้องเรียนและใส่ชื่อของนักเรียน เพื่อเริ่มทำกิจกรรม</p>
-    <form data-form="onboarding">
+    <h2>เข้าสู่ระบบ</h2>
+    <p class="muted text-sm">กรอกรหัสนักเรียน/รหัสนักศึกษาของคุณ (ครูเป็นผู้เพิ่มรายชื่อไว้ให้แล้ว)</p>
+    <form data-form="lookup">
       <label class="field">
-        <span>ห้องเรียน</span>
-        <select class="input" name="classId" data-slot="class-options" required></select>
+        <span>รหัสนักเรียน/นักศึกษา</span>
+        <input class="input" name="studentId" required placeholder="เช่น 64010123" autocomplete="off" inputmode="numeric">
       </label>
-      <label class="field">
-        <span>ชื่อ-นามสกุล (หรือชื่อเล่น)</span>
-        <input class="input" name="name" placeholder="เช่น ด.ช. สมชาย ใจดี" required maxlength="60">
-      </label>
-      <button class="btn btn-primary btn-block" type="submit">เริ่มเลย</button>
+      <div data-slot="lookup-error" class="text-sm" style="color:var(--bad);margin-bottom:10px;"></div>
+      <button class="btn btn-primary btn-block" type="submit">ตรวจสอบรหัส</button>
     </form>
+    <div data-slot="confirm-block" style="display:none;margin-top:16px;">
+      <div class="card" style="background:var(--surface-2);margin-bottom:0;">
+        <p class="text-sm muted">พบข้อมูลนี้ในระบบ</p>
+        <p style="font-weight:700;font-size:1.1rem;" data-slot="confirm-name">—</p>
+        <p class="text-sm muted" data-slot="confirm-class">—</p>
+      </div>
+      <div class="flex-gap" style="margin-top:10px;">
+        <button class="btn btn-ghost" data-action="not-me" type="button">ไม่ใช่ฉัน</button>
+        <button class="btn btn-primary" data-action="confirm-login" type="button" style="flex:1;">ใช่ ฉันคือคนนี้ เข้าสู่ระบบ</button>
+      </div>
+    </div>
     <p class="muted text-sm" style="margin-top:14px;">สำหรับครู <a href="#teacher" data-nav="teacher">เข้าสู่ระบบที่นี่</a></p>
   </div>
 </template>

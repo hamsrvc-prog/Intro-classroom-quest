@@ -273,6 +273,44 @@ function renderClassesPanel(panel, data) {
         }</tbody>
       </table></div>
     </div>
+
+    <div class="card">
+      <h2>เพิ่ม/อัปเดตรายชื่อนักเรียน (ล็อกอินด้วยรหัสนี้)</h2>
+      <p class="text-sm muted">วาง 1 คนต่อบรรทัด รูปแบบ <code>รหัสนักเรียน,ชื่อ-นามสกุล</code> เช่น<br><code>64010123,สมชาย ใจดี</code></p>
+      <form data-form="add-roster">
+        <label class="field"><span>ห้องเรียน</span>
+          <select class="input" name="classId" ${classes.length ? "required" : "disabled"}>
+            ${classes.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field"><span>รายชื่อ</span>
+          <textarea class="input" name="roster" rows="6" required placeholder="64010123,สมชาย ใจดี&#10;64010124,สมหญิง ดีใจ" ${classes.length ? "" : "disabled"}></textarea>
+        </label>
+        <button class="btn btn-primary" type="submit" ${classes.length ? "" : "disabled"}>เพิ่ม/อัปเดตรายชื่อ</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>รายชื่อนักเรียนทั้งหมด</h2>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>รหัส</th><th>ชื่อ</th><th>ห้อง</th><th>สถานะ</th><th></th></tr></thead>
+        <tbody>${
+          students
+            .map((s) => {
+              const cls = classes.find((c) => c.id === s.classId);
+              const status = s.claimedUid
+                ? '<span class="pill pill-good">เข้าใช้งานแล้ว</span>'
+                : '<span class="pill pill-neutral">ยังไม่เข้าใช้</span>';
+              return `<tr>
+            <td>${escapeHtml(s.id)}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(cls?.name || "—")}</td>
+            <td>${status}</td>
+            <td>${s.claimedUid ? `<button class="btn btn-sm" data-reset-claim="${s.id}">รีเซ็ตอุปกรณ์</button>` : ""}</td>
+          </tr>`;
+            })
+            .join("") || '<tr><td colspan="5" class="muted">ยังไม่มีรายชื่อนักเรียน</td></tr>'
+        }</tbody>
+      </table></div>
+    </div>
   `;
 
   panel.querySelector('[data-form="add-class"]').addEventListener("submit", async (e) => {
@@ -296,6 +334,73 @@ function renderClassesPanel(panel, data) {
       if (!confirm("ยืนยันลบห้องเรียนนี้?")) return;
       await deleteDoc(doc(db, "classes", btn.dataset.delClass));
       toast("ลบห้องเรียนแล้ว");
+      refreshAndRerender("classes");
+    });
+  });
+
+  const rosterForm = panel.querySelector('[data-form="add-roster"]');
+  rosterForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(rosterForm);
+    const classId = fd.get("classId");
+    const lines = String(fd.get("roster") || "")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    let added = 0;
+    let updated = 0;
+    let skipped = 0;
+    const btn = rosterForm.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    btn.textContent = "กำลังบันทึก…";
+    try {
+      for (const line of lines) {
+        const idx = line.indexOf(",");
+        if (idx === -1) {
+          skipped++;
+          continue;
+        }
+        const studentId = line.slice(0, idx).trim();
+        const name = line.slice(idx + 1).trim();
+        if (!studentId || !name) {
+          skipped++;
+          continue;
+        }
+        const ref = doc(db, "students", studentId);
+        const existing = await getDoc(ref);
+        if (existing.exists()) {
+          await updateDoc(ref, { name, classId });
+          updated++;
+        } else {
+          await setDoc(ref, {
+            name,
+            classId,
+            claimedUid: null,
+            claimedAt: null,
+            totalPoints: 0,
+            streak: 0,
+            lastCheckinDate: null,
+            lastActiveAt: null,
+            createdAt: serverTimestamp(),
+          });
+          added++;
+        }
+      }
+      toast(`เพิ่มใหม่ ${added} คน · อัปเดต ${updated} คน${skipped ? " · ข้าม " + skipped + " บรรทัดที่รูปแบบไม่ถูกต้อง" : ""}`);
+      refreshAndRerender("classes");
+    } catch (err) {
+      toast("เกิดข้อผิดพลาด: " + err.message);
+      btn.disabled = false;
+      btn.textContent = "เพิ่ม/อัปเดตรายชื่อ";
+    }
+  });
+
+  panel.querySelectorAll("[data-reset-claim]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("รีเซ็ตอุปกรณ์ของนักเรียนคนนี้? เขาจะต้องกรอกรหัสใหม่อีกครั้งในเครื่องใหม่")) return;
+      await updateDoc(doc(db, "students", btn.dataset.resetClaim), { claimedUid: null, claimedAt: null });
+      toast("รีเซ็ตอุปกรณ์แล้ว");
       refreshAndRerender("classes");
     });
   });

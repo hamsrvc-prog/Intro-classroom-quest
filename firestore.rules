@@ -40,13 +40,17 @@ service cloud.firestore {
       allow write: if isTeacher();
     }
 
-    // ----- นักเรียน: อ่านได้ทุกคน (กระดานคะแนน) เขียน/แก้ไขได้เฉพาะของตัวเอง หรือครู -----
+    // ----- นักเรียน: doc ID คือรหัสนักเรียนจริง ครูเป็นคนเพิ่มรายชื่อ (roster) ไว้ล่วงหน้า -----
+    // นักเรียน "เคลม" บัญชีของตัวเองครั้งแรกด้วยการตั้ง claimedUid จาก null เป็น uid ของตัวเอง
+    // หลังจากนั้นมีแค่ uid เดิมเท่านั้นที่แก้ไขต่อได้ (กันคนอื่นสวมรอยจากเครื่องอื่น) หรือครูรีเซ็ตให้เป็น null ใหม่
     match /students/{studentId} {
       allow read: if isSignedIn();
-      allow create: if isSelfUid('uid');
+      allow create: if isTeacher();
       allow update: if isTeacher() ||
-        (isSignedIn() && resource.data.uid == request.auth.uid &&
-         request.resource.data.uid == resource.data.uid);
+        (isSignedIn() && resource.data.claimedUid == null &&
+         request.resource.data.claimedUid == request.auth.uid) ||
+        (isSignedIn() && resource.data.claimedUid == request.auth.uid &&
+         request.resource.data.claimedUid == request.auth.uid);
       allow delete: if isTeacher();
     }
 

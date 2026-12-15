@@ -16,54 +16,71 @@ export async function renderOnboarding() {
 
   const tpl = document.getElementById("tpl-onboarding");
   const node = tpl.content.cloneNode(true);
-  const select = slot(node, "class-options");
+  const form = node.querySelector('[data-form="lookup"]');
+  const errEl = slot(node, "lookup-error");
+  const confirmBlock = slot(node, "confirm-block");
+  let foundId = null;
+  let foundData = null;
 
-  const classesSnap = await getDocs(collection(db, "classes"));
-  if (classesSnap.empty) {
-    select.innerHTML = `<option value="">(ครูยังไม่ได้สร้างห้องเรียน)</option>`;
-  } else {
-    select.innerHTML = classesSnap.docs
-      .map((d) => {
-        const c = d.data();
-        const label = c.subject ? `${c.name} · ${c.subject}` : c.name;
-        return `<option value="${d.id}">${escapeHtml(label)}</option>`;
-      })
-      .join("");
-  }
-
-  const form = node.querySelector('[data-form="onboarding"]');
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    errEl.textContent = "";
+    confirmBlock.style.display = "none";
     const fd = new FormData(form);
-    const classId = fd.get("classId");
-    const name = String(fd.get("name") || "").trim();
-    if (!classId) {
-      toast("กรุณารอให้ครูสร้างห้องเรียนก่อน");
-      return;
-    }
-    if (!name) return;
+    const studentId = String(fd.get("studentId") || "").trim();
+    if (!studentId) return;
 
     const btn = form.querySelector('button[type="submit"]');
     btn.disabled = true;
-    btn.textContent = "กำลังสร้าง…";
+    btn.textContent = "กำลังตรวจสอบ…";
+    try {
+      const snap = await getDoc(doc(db, "students", studentId));
+      if (!snap.exists()) {
+        errEl.textContent = "ไม่พบรหัสนี้ในระบบ กรุณาตรวจสอบอีกครั้งหรือติดต่อครู";
+        return;
+      }
+      const data = snap.data();
+      const myUid = auth.currentUser.uid;
+      if (data.claimedUid && data.claimedUid !== myUid) {
+        errEl.textContent = "รหัสนี้เข้าสู่ระบบจากอีกเครื่องไปแล้ว ถ้าเป็นเครื่องของคุณเอง ให้ครูช่วยรีเซ็ตอุปกรณ์ให้";
+        return;
+      }
+      foundId = studentId;
+      foundData = data;
+      const classSnap = await getDoc(doc(db, "classes", data.classId));
+      slot(node, "confirm-name").textContent = data.name;
+      slot(node, "confirm-class").textContent = classSnap.exists() ? classSnap.data().name : "—";
+      confirmBlock.style.display = "block";
+    } catch (err) {
+      errEl.textContent = "เกิดข้อผิดพลาด: " + err.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "ตรวจสอบรหัส";
+    }
+  });
+
+  node.querySelector('[data-action="not-me"]').addEventListener("click", () => {
+    confirmBlock.style.display = "none";
+    form.reset();
+    form.querySelector('[name="studentId"]').focus();
+  });
+
+  node.querySelector('[data-action="confirm-login"]').addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "กำลังเข้าสู่ระบบ…";
     try {
       const uid = auth.currentUser.uid;
-      const ref = await addDoc(collection(db, "students"), {
-        uid,
-        name,
-        classId,
-        totalPoints: 0,
-        streak: 0,
-        lastCheckinDate: null,
-        lastActiveAt: serverTimestamp(),
-        createdAt: serverTimestamp(),
-      });
-      rememberStudentId(uid, ref.id);
+      const ref = doc(db, "students", foundId);
+      if (!foundData.claimedUid) {
+        await updateDoc(ref, { claimedUid: uid, claimedAt: serverTimestamp(), lastActiveAt: serverTimestamp() });
+      }
+      rememberStudentId(uid, foundId);
       goto("");
     } catch (err) {
-      toast("เกิดข้อผิดพลาด: " + err.message);
+      toast("เข้าสู่ระบบไม่สำเร็จ: " + err.message);
       btn.disabled = false;
-      btn.textContent = "เริ่มเลย";
+      btn.textContent = "ใช่ ฉันคือคนนี้ เข้าสู่ระบบ";
     }
   });
 
