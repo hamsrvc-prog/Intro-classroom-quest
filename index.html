@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ภารกิจประจำวัน</title>
+<meta name="description" content="ระบบให้นักเรียนทำกิจกรรมและเช็คชื่อด้วยตนเอง ครูดูความคืบหน้าผ่าน dashboard">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app" class="app-shell">
+  <div class="empty-state">กำลังโหลด…</div>
+</div>
+
+<!-- ============ Templates ============ -->
+
+<template id="tpl-topbar">
+  <div class="topbar">
+    <div class="brand"><span class="dot"></span><span>ภารกิจประจำวัน</span></div>
+    <div class="topbar-actions" data-slot="actions"></div>
+  </div>
+</template>
+
+<template id="tpl-onboarding">
+  <div class="card" style="max-width:420px;margin:40px auto 0;">
+    <h2>เริ่มใช้งาน</h2>
+    <p class="muted text-sm">เลือกห้องเรียนและใส่ชื่อของนักเรียน เพื่อเริ่มทำกิจกรรม</p>
+    <form data-form="onboarding">
+      <label class="field">
+        <span>ห้องเรียน</span>
+        <select class="input" name="classId" data-slot="class-options" required></select>
+      </label>
+      <label class="field">
+        <span>ชื่อ-นามสกุล (หรือชื่อเล่น)</span>
+        <input class="input" name="name" placeholder="เช่น ด.ช. สมชาย ใจดี" required maxlength="60">
+      </label>
+      <button class="btn btn-primary btn-block" type="submit">เริ่มเลย</button>
+    </form>
+    <p class="muted text-sm" style="margin-top:14px;">สำหรับครู <a href="#teacher" data-nav="teacher">เข้าสู่ระบบที่นี่</a></p>
+  </div>
+</template>
+
+<template id="tpl-student-home">
+  <div>
+    <div class="card">
+      <div class="card-row">
+        <div>
+          <h2 data-slot="name">—</h2>
+          <p class="muted text-sm" data-slot="class">—</p>
+        </div>
+        <div class="stat-grid" style="flex:none;display:flex;gap:10px;">
+          <div class="stat-tile"><div class="num" data-slot="points">0</div><div class="label">คะแนนรวม</div></div>
+          <div class="stat-tile"><div class="num" data-slot="streak">0🔥</div><div class="label">เช็คอินต่อเนื่อง</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" data-slot="checkin-card"></div>
+
+    <h3 class="section-gap">ภารกิจวันนี้</h3>
+    <div class="mission-list" data-slot="missions"></div>
+  </div>
+</template>
+
+<template id="tpl-checkin-done">
+  <div class="card-row">
+    <div class="flex-gap" style="align-items:center;">
+      <img data-slot="thumb" style="width:52px;height:52px;border-radius:10px;object-fit:cover;" alt="รูปเช็คอิน">
+      <div>
+        <strong>เช็คชื่อวันนี้แล้ว</strong>
+        <div class="text-sm muted" data-slot="time">—</div>
+      </div>
+    </div>
+    <span class="pill" data-slot="status">✅</span>
+  </div>
+</template>
+
+<template id="tpl-checkin-todo">
+  <div class="card-row">
+    <div>
+      <strong>ยังไม่ได้เช็คชื่อวันนี้</strong>
+      <div class="text-sm muted">ถ่ายรูปยืนยันตัวตน พร้อมโค้ดประจำวัน</div>
+    </div>
+    <button class="btn btn-primary" data-action="open-checkin">📸 เช็คชื่อ</button>
+  </div>
+</template>
+
+<template id="tpl-checkin-modal">
+  <div class="modal">
+    <h2>เช็คชื่อวันนี้</h2>
+    <p class="text-sm muted">เปิดกล้อง แล้วถ่ายรูปตัวเองพร้อมโค้ดที่แสดงด้านบน (ถือกระดาษเขียนโค้ดนี้ไว้ในรูปด้วยก็ได้)</p>
+    <div class="camera-frame" data-slot="frame">
+      <video data-slot="video" autoplay playsinline muted></video>
+      <div class="code-badge" data-slot="code">----</div>
+    </div>
+    <canvas data-slot="canvas" style="display:none;"></canvas>
+    <div class="flex-gap">
+      <button class="btn btn-ghost" data-action="close-modal">ยกเลิก</button>
+      <button class="btn btn-primary" data-action="capture" style="flex:1;">📸 ถ่ายรูป</button>
+    </div>
+    <div data-slot="fallback" style="display:none;margin-top:10px;">
+      <p class="text-sm muted">เปิดกล้องอัตโนมัติไม่ได้ กรุณาเขียนโค้ด <strong data-slot="fallback-code">----</strong> ลงกระดาษ แล้วถ่ายรูปถือคู่กับตัวเอง</p>
+      <input type="file" accept="image/*" capture="user" data-slot="file-input">
+    </div>
+  </div>
+</template>
+
+<template id="tpl-checkin-preview">
+  <div class="modal">
+    <h2>ตรวจสอบรูป</h2>
+    <div class="camera-frame"><img data-slot="preview" alt="ตัวอย่างรูปเช็คอิน"></div>
+    <div class="flex-gap">
+      <button class="btn btn-ghost" data-action="retake">ถ่ายใหม่</button>
+      <button class="btn btn-primary" data-action="confirm-checkin" style="flex:1;">ยืนยันเช็คชื่อ</button>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-mission-item">
+  <div class="mission-item">
+    <div class="mission-icon" data-slot="icon">?</div>
+    <div class="mission-main">
+      <div class="mission-title" data-slot="title">—</div>
+      <div class="mission-sub" data-slot="sub">—</div>
+    </div>
+    <div data-slot="action"></div>
+  </div>
+</template>
+
+<template id="tpl-mission-quiz">
+  <div class="modal">
+    <h2 data-slot="title">แบบทดสอบ</h2>
+    <form data-form="quiz"></form>
+  </div>
+</template>
+
+<template id="tpl-mission-reading">
+  <div class="modal">
+    <h2 data-slot="title">งานอ่าน</h2>
+    <div class="card" style="background:var(--surface-2);max-height:220px;overflow:auto;" data-slot="passage"></div>
+    <form data-form="reading">
+      <label class="field"><span data-slot="prompt">สะท้อนความคิดเห็น</span>
+        <textarea class="input" name="reflection" rows="5" required></textarea>
+      </label>
+      <button class="btn btn-primary btn-block" type="submit">ส่งงาน</button>
+    </form>
+  </div>
+</template>
+
+<template id="tpl-mission-challenge">
+  <div class="modal">
+    <h2 data-slot="title">ภารกิจ</h2>
+    <p data-slot="desc" class="muted"></p>
+    <form data-form="challenge">
+      <label class="field"><span>บันทึกเพิ่มเติม (ถ้ามี)</span>
+        <textarea class="input" name="note" rows="3"></textarea>
+      </label>
+      <button class="btn btn-primary btn-block" type="submit">ทำสำเร็จแล้ว ✅</button>
+    </form>
+  </div>
+</template>
+
+<template id="tpl-teacher-login">
+  <div class="card" style="max-width:380px;margin:40px auto 0;">
+    <h2>เข้าสู่ระบบครู</h2>
+    <form data-form="teacher-login">
+      <label class="field"><span>อีเมล</span><input class="input" type="email" name="email" required></label>
+      <label class="field"><span>รหัสผ่าน</span><input class="input" type="password" name="password" required></label>
+      <div data-slot="error" class="text-sm" style="color:var(--bad);margin-bottom:10px;"></div>
+      <button class="btn btn-primary btn-block" type="submit">เข้าสู่ระบบ</button>
+    </form>
+    <p class="muted text-sm" style="margin-top:14px;"><a href="#" data-nav="student">← กลับหน้านักเรียน</a></p>
+  </div>
+</template>
+
+<template id="tpl-image-preview">
+  <div class="modal" style="max-width:420px;">
+    <div class="camera-frame" style="aspect-ratio:auto;"><img data-slot="full" alt="รูปเช็คอินขนาดเต็ม" style="width:100%;height:auto;"></div>
+    <button class="btn btn-block" data-action="close-modal">ปิด</button>
+  </div>
+</template>
+
+<template id="tpl-teacher-dash">
+  <div>
+    <div class="tabs" data-slot="tabs">
+      <div class="tab active" data-tab="overview">ภาพรวม</div>
+      <div class="tab" data-tab="alerts">แจ้งเตือน</div>
+      <div class="tab" data-tab="classes">ห้องเรียน</div>
+      <div class="tab" data-tab="missions">ภารกิจ</div>
+      <div class="tab" data-tab="settings">ตั้งค่า</div>
+    </div>
+    <div data-slot="panel"></div>
+  </div>
+</template>
+
+</body>
+<script type="module" src="js/app.js"></script>
+</html>

@@ -1,0 +1,74 @@
+rules_version = '2';
+
+// โครงสร้างสิทธิ์:
+// - นักเรียน: ใช้ Anonymous Auth (ไม่ต้องสมัครบัญชี) เขียนได้เฉพาะข้อมูลของตัวเอง
+// - ครู: ใช้ Email/Password Auth จริง ต้องมี doc ใน teachers/{uid} ถึงจะมีสิทธิ์ครู
+//   (เพิ่ม doc นี้เองครั้งเดียวผ่าน Firebase Console หลังสมัครบัญชีครู ดู README.md)
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isTeacher() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/teachers/$(request.auth.uid));
+    }
+    function isSelfUid(field) {
+      return isSignedIn() && request.resource.data[field] == request.auth.uid;
+    }
+
+    // ----- บัญชีครู: จัดการเองผ่าน Console เท่านั้น ห้ามเขียนจากแอป -----
+    match /teachers/{uid} {
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // ----- ตั้งค่าแอป (ช่วงเวลาเช็คอิน, salt, เกณฑ์แจ้งเตือน) -----
+    match /config/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isTeacher();
+    }
+
+    // ----- ห้องเรียน / ภารกิจ: นักเรียนอ่านได้ทุกคน ครูเท่านั้นที่แก้ไข -----
+    match /classes/{classId} {
+      allow read: if isSignedIn();
+      allow write: if isTeacher();
+    }
+    match /missions/{missionId} {
+      allow read: if isSignedIn();
+      allow write: if isTeacher();
+    }
+
+    // ----- นักเรียน: อ่านได้ทุกคน (กระดานคะแนน) เขียน/แก้ไขได้เฉพาะของตัวเอง หรือครู -----
+    match /students/{studentId} {
+      allow read: if isSignedIn();
+      allow create: if isSelfUid('uid');
+      allow update: if isTeacher() ||
+        (isSignedIn() && resource.data.uid == request.auth.uid &&
+         request.resource.data.uid == resource.data.uid);
+      allow delete: if isTeacher();
+    }
+
+    // ----- ส่งงาน/แบบทดสอบ: อ่านได้เฉพาะเจ้าของหรือครู เขียนได้เฉพาะของตัวเอง แก้ไขไม่ได้หลังส่ง -----
+    match /submissions/{subId} {
+      allow read: if isTeacher() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSelfUid('uid');
+      allow update, delete: if isTeacher();
+    }
+
+    // ----- เช็คอิน (มีรูปถ่าย): อ่านได้เฉพาะเจ้าของหรือครู เขียนครั้งเดียว ห้ามแก้ไขเอง (กันเด็กลบธงที่ถูกปัก) -----
+    match /checkins/{checkinId} {
+      allow read: if isTeacher() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSelfUid('uid');
+      allow update, delete: if isTeacher();
+    }
+
+    // ----- แฮชรูปเช็คอิน (ไม่มีรูปจริง ใช้ตรวจรูปซ้ำข้ามทั้งห้อง) อ่านได้ทุกคนที่ล็อกอิน สร้างได้ครั้งเดียวต่อแฮช -----
+    match /checkinHashes/{hash} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update, delete: if isTeacher();
+    }
+  }
+}

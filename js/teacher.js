@@ -1,0 +1,530 @@
+import {
+  auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
+  where, getDocs, serverTimestamp, signInWithEmailAndPassword, signOut,
+} from "./db.js";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js";
+import { todayStr, dailyCode, randomSalt, escapeHtml } from "./utils.js";
+
+let currentData = null;
+let currentTab = "overview";
+
+/** ------------------------------------------------------------------ login */
+
+export async function renderTeacherLogin() {
+  const wrap = document.createElement("div");
+  wrap.appendChild(renderTopbar());
+
+  const tpl = document.getElementById("tpl-teacher-login");
+  const node = tpl.content.cloneNode(true);
+  node.querySelector('[data-nav="student"]').addEventListener("click", (e) => {
+    e.preventDefault();
+    goto("");
+  });
+
+  const form = node.querySelector('[data-form="teacher-login"]');
+  const errEl = slot(node, "error");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errEl.textContent = "";
+    const fd = new FormData(form);
+    const btn = form.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    btn.textContent = "กำลังเข้าสู่ระบบ…";
+    try {
+      await signInWithEmailAndPassword(auth, fd.get("email"), fd.get("password"));
+      goto("teacher");
+    } catch (err) {
+      errEl.textContent = "เข้าสู่ระบบไม่สำเร็จ: อีเมลหรือรหัสผ่านไม่ถูกต้อง";
+      btn.disabled = false;
+      btn.textContent = "เข้าสู่ระบบ";
+    }
+  });
+
+  wrap.appendChild(node);
+  return wrap;
+}
+
+/** ------------------------------------------------------------------ dashboard shell */
+
+const tabRenderers = {
+  overview: renderOverviewPanel,
+  alerts: renderAlertsPanel,
+  classes: renderClassesPanel,
+  missions: renderMissionsPanel,
+  settings: renderSettingsPanel,
+};
+
+export async function renderTeacherDash() {
+  const wrap = document.createElement("div");
+  wrap.appendChild(renderTopbar(`<button class="btn btn-ghost btn-sm" data-action="logout">ออกจากระบบ</button>`));
+  wrap.querySelector('[data-action="logout"]').addEventListener("click", async () => {
+    await signOut(auth);
+    goto("");
+  });
+
+  const tpl = document.getElementById("tpl-teacher-dash");
+  const node = tpl.content.cloneNode(true);
+  const panel = slot(node, "panel");
+  const tabsEl = slot(node, "tabs");
+  panel.innerHTML = `<div class="empty-state">กำลังโหลดข้อมูล…</div>`;
+
+  tabsEl.querySelectorAll(".tab").forEach((tabEl) => {
+    tabEl.classList.toggle("active", tabEl.dataset.tab === currentTab);
+    tabEl.addEventListener("click", async () => {
+      tabsEl.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+      tabEl.classList.add("active");
+      currentTab = tabEl.dataset.tab;
+      if (!currentData) currentData = await loadData();
+      tabRenderers[currentTab](panel, currentData);
+    });
+  });
+
+  wrap.appendChild(node);
+
+  currentData = await loadData();
+  tabRenderers[currentTab](panel, currentData);
+
+  return wrap;
+}
+
+async function refreshAndRerender(tabName) {
+  currentTab = tabName;
+  currentData = await loadData();
+  const panel = document.querySelector('[data-slot="panel"]');
+  if (panel) tabRenderers[currentTab](panel, currentData);
+}
+
+async function loadData() {
+  const [classesSnap, studentsSnap, missionsSnap] = await Promise.all([
+    getDocs(collection(db, "classes")),
+    getDocs(collection(db, "students")),
+    getDocs(collection(db, "missions")),
+  ]);
+  const classes = classesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const students = studentsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const missions = missionsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+  const today = todayStr();
+  const todaySnap = await getDocs(query(collection(db, "checkins"), where("dateStr", "==", today)));
+  const todayCheckins = {};
+  todaySnap.forEach((d) => {
+    todayCheckins[d.data().studentId] = { id: d.id, ...d.data() };
+  });
+
+  const flagsSnap = await getDocs(query(collection(db, "checkins"), where("flagged", "==", true)));
+  const flags = flagsSnap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0))
+    .slice(0, 60);
+
+  const cfgRef = doc(db, "config", "app");
+  const cfgSnap = await getDoc(cfgRef);
+  let cfg;
+  if (cfgSnap.exists()) {
+    cfg = cfgSnap.data();
+  } else {
+    cfg = { checkinSalt: randomSalt(), checkinStart: null, checkinEnd: null, inactivityDays: 3 };
+    await setDoc(cfgRef, cfg);
+  }
+
+  return { classes, students, missions, flags, todayCheckins, cfg };
+}
+
+function relativeTime(ms) {
+  const diff = Date.now() - ms;
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "เมื่อสักครู่";
+  if (mins < 60) return `${mins} นาทีที่แล้ว`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} ชม.ที่แล้ว`;
+  const days = Math.floor(hrs / 24);
+  return `${days} วันที่แล้ว`;
+}
+
+/** ------------------------------------------------------------------ overview */
+
+function renderOverviewPanel(panel, data) {
+  const { classes, students, todayCheckins } = data;
+
+  if (classes.length === 0) {
+    panel.innerHTML = `<div class="empty-state">ยังไม่มีห้องเรียน ไปที่แท็บ "ห้องเรียน" เพื่อสร้างห้องแรก</div>`;
+    return;
+  }
+
+  panel.innerHTML = classes
+    .map((cls) => {
+      const list = students.filter((s) => s.classId === cls.id);
+      const rows = list
+        .map((s) => {
+          const chk = todayCheckins[s.id];
+          let statusPill;
+          if (!chk) statusPill = `<span class="pill pill-bad">ยังไม่เช็คอิน</span>`;
+          else if (chk.flagged) statusPill = `<span class="pill pill-warn">⚠️ น่าสงสัย</span>`;
+          else statusPill = `<span class="pill pill-good">✅ สำเร็จ</span>`;
+
+          const lastMs = s.lastActiveAt?.seconds ? s.lastActiveAt.seconds * 1000 : null;
+
+          return `<tr>
+            <td>${escapeHtml(s.name)}</td>
+            <td>${s.totalPoints ?? 0}</td>
+            <td>${s.streak ?? 0}🔥</td>
+            <td>${lastMs ? relativeTime(lastMs) : "—"}</td>
+            <td>${statusPill}</td>
+          </tr>`;
+        })
+        .join("");
+
+      return `<div class="card">
+        <h2>${escapeHtml(cls.name)}${cls.subject ? " · " + escapeHtml(cls.subject) : ""}</h2>
+        <p class="text-sm muted">${list.length} คน</p>
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>ชื่อ</th><th>คะแนน</th><th>ต่อเนื่อง</th><th>ใช้งานล่าสุด</th><th>เช็คอินวันนี้</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="5" class="muted">ยังไม่มีนักเรียนในห้องนี้</td></tr>'}</tbody>
+        </table></div>
+      </div>`;
+    })
+    .join("");
+}
+
+/** ------------------------------------------------------------------ alerts */
+
+function renderAlertsPanel(panel, data) {
+  const { students, cfg, flags } = data;
+  const inactivityDays = cfg.inactivityDays || 3;
+  const now = Date.now();
+  const studentMap = Object.fromEntries(students.map((s) => [s.id, s]));
+
+  const inactiveList = students
+    .filter((s) => {
+      const ms = s.lastActiveAt?.seconds ? s.lastActiveAt.seconds * 1000 : null;
+      return ms && (now - ms) / 86400000 >= inactivityDays;
+    })
+    .sort((a, b) => (a.lastActiveAt?.seconds || 0) - (b.lastActiveAt?.seconds || 0));
+
+  const inactiveHtml = inactiveList.length
+    ? inactiveList
+        .map(
+          (s) => `
+    <div class="card-row" style="padding:8px 0;border-bottom:1px solid var(--border);">
+      <span>${escapeHtml(s.name)}</span>
+      <span class="pill pill-bad">ไม่ใช้งาน ${Math.floor((now - s.lastActiveAt.seconds * 1000) / 86400000)} วัน</span>
+    </div>`
+        )
+        .join("")
+    : `<p class="muted text-sm">ไม่มีใครเงียบหายเกินกำหนด</p>`;
+
+  const flagsHtml = flags.length
+    ? flags
+        .map((f) => {
+          const s = studentMap[f.studentId];
+          return `<div class="card-row" style="padding:10px 0;border-bottom:1px solid var(--border);">
+        <div class="flex-gap" style="align-items:center;">
+          <img class="flag-thumb" data-img src="${f.photo}" alt="รูปเช็คอิน">
+          <div>
+            <strong>${escapeHtml(s?.name || "(ไม่พบชื่อนักเรียน)")}</strong>
+            <div class="text-sm muted">${f.dateStr} · ${(f.flagReasons || []).map(escapeHtml).join(", ")}</div>
+          </div>
+        </div>
+      </div>`;
+        })
+        .join("")
+    : `<p class="muted text-sm">ไม่มีรูปที่น่าสงสัยตอนนี้</p>`;
+
+  panel.innerHTML = `
+    <div class="card"><h2>⏰ ไม่ได้ใช้งานเกิน ${inactivityDays} วัน</h2>${inactiveHtml}</div>
+    <div class="card"><h2>🚩 เช็คอินที่ถูกตั้งข้อสังเกต</h2>${flagsHtml}</div>
+  `;
+
+  panel.querySelectorAll("[data-img]").forEach((img) => {
+    img.addEventListener("click", () => {
+      const backdrop = openModal("tpl-image-preview");
+      slot(backdrop, "full").src = img.src;
+    });
+  });
+}
+
+/** ------------------------------------------------------------------ classes */
+
+function renderClassesPanel(panel, data) {
+  const { classes, students } = data;
+  panel.innerHTML = `
+    <div class="card">
+      <h2>เพิ่มห้องเรียน</h2>
+      <form data-form="add-class">
+        <label class="field"><span>ชื่อห้อง</span><input class="input" name="name" required placeholder="เช่น ม.1/1"></label>
+        <label class="field"><span>วิชา (ถ้ามี)</span><input class="input" name="subject" placeholder="เช่น วิทยาศาสตร์"></label>
+        <button class="btn btn-primary" type="submit">เพิ่มห้อง</button>
+      </form>
+    </div>
+    <div class="card">
+      <h2>ห้องเรียนทั้งหมด</h2>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>ชื่อห้อง</th><th>วิชา</th><th>จำนวนนักเรียน</th><th></th></tr></thead>
+        <tbody>${
+          classes
+            .map((c) => {
+              const count = students.filter((s) => s.classId === c.id).length;
+              return `<tr>
+            <td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.subject || "—")}</td><td>${count}</td>
+            <td><button class="btn btn-sm btn-danger" data-del-class="${c.id}" data-count="${count}">ลบ</button></td>
+          </tr>`;
+            })
+            .join("") || '<tr><td colspan="4" class="muted">ยังไม่มีห้องเรียน</td></tr>'
+        }</tbody>
+      </table></div>
+    </div>
+  `;
+
+  panel.querySelector('[data-form="add-class"]').addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await addDoc(collection(db, "classes"), {
+      name: fd.get("name").trim(),
+      subject: (fd.get("subject") || "").trim(),
+      createdAt: serverTimestamp(),
+    });
+    toast("เพิ่มห้องเรียนแล้ว");
+    refreshAndRerender("classes");
+  });
+
+  panel.querySelectorAll("[data-del-class]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (Number(btn.dataset.count) > 0) {
+        toast("ลบไม่ได้ ยังมีนักเรียนอยู่ในห้องนี้");
+        return;
+      }
+      if (!confirm("ยืนยันลบห้องเรียนนี้?")) return;
+      await deleteDoc(doc(db, "classes", btn.dataset.delClass));
+      toast("ลบห้องเรียนแล้ว");
+      refreshAndRerender("classes");
+    });
+  });
+}
+
+/** ------------------------------------------------------------------ missions */
+
+function renderMissionsPanel(panel, data) {
+  const { classes, missions } = data;
+  if (classes.length === 0) {
+    panel.innerHTML = `<div class="empty-state">สร้างห้องเรียนก่อนในแท็บ "ห้องเรียน"</div>`;
+    return;
+  }
+
+  panel.innerHTML = `
+    <div class="card">
+      <h2>เพิ่มภารกิจใหม่</h2>
+      <form data-form="add-mission">
+        <label class="field"><span>ห้องเรียน</span>
+          <select class="input" name="classId" required>
+            ${classes.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field"><span>ชื่อภารกิจ</span><input class="input" name="title" required></label>
+        <label class="field"><span>ประเภท</span>
+          <select class="input" name="type" data-field="type">
+            <option value="quiz">แบบทดสอบ (ให้คะแนนอัตโนมัติ)</option>
+            <option value="reading">งานอ่าน + สะท้อนความคิด</option>
+            <option value="challenge">ภารกิจ/เช็คลิสต์ทำเอง</option>
+          </select>
+        </label>
+        <label class="field"><span>ความถี่</span>
+          <select class="input" name="repeat">
+            <option value="once">ทำครั้งเดียว</option>
+            <option value="daily">ทำได้ทุกวัน</option>
+          </select>
+        </label>
+
+        <div data-type-fields="quiz">
+          <div data-slot="questions"></div>
+          <button type="button" class="btn btn-sm" data-action="add-question">+ เพิ่มคำถาม</button>
+        </div>
+        <div data-type-fields="reading" style="display:none;">
+          <label class="field"><span>เนื้อหาให้อ่าน</span><textarea class="input" name="readingText" rows="5"></textarea></label>
+          <label class="field"><span>คำถามให้สะท้อนความคิด</span><input class="input" name="readingPrompt" placeholder="เช่น คิดว่าอย่างไรกับเรื่องนี้"></label>
+          <label class="field"><span>ความยาวขั้นต่ำ (ตัวอักษร)</span><input class="input" type="number" name="minLength" value="40"></label>
+          <label class="field"><span>คะแนน</span><input class="input" type="number" name="readingPoints" value="10"></label>
+        </div>
+        <div data-type-fields="challenge" style="display:none;">
+          <label class="field"><span>รายละเอียดภารกิจ</span><textarea class="input" name="challengeDesc" rows="3"></textarea></label>
+          <label class="field"><span>คะแนน</span><input class="input" type="number" name="challengePoints" value="10"></label>
+        </div>
+
+        <button class="btn btn-primary btn-block" type="submit" style="margin-top:10px;">สร้างภารกิจ</button>
+      </form>
+    </div>
+    <div class="card">
+      <h2>ภารกิจทั้งหมด</h2>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>ห้อง</th><th>ชื่อ</th><th>ประเภท</th><th>คะแนน</th><th>สถานะ</th><th></th></tr></thead>
+        <tbody>${
+          missions
+            .map((m) => {
+              const cls = classes.find((c) => c.id === m.classId);
+              const typeLabel = { quiz: "แบบทดสอบ", reading: "งานอ่าน", challenge: "ภารกิจ" }[m.type] || m.type;
+              return `<tr>
+            <td>${escapeHtml(cls?.name || "—")}</td>
+            <td>${escapeHtml(m.title)}</td>
+            <td>${typeLabel}</td>
+            <td>${m.points}</td>
+            <td>${m.active ? '<span class="pill pill-good">เปิดใช้</span>' : '<span class="pill pill-neutral">ปิด</span>'}</td>
+            <td class="flex-gap">
+              <button class="btn btn-sm" data-toggle-mission="${m.id}" data-active="${m.active}">${m.active ? "ปิด" : "เปิด"}</button>
+              <button class="btn btn-sm btn-danger" data-del-mission="${m.id}">ลบ</button>
+            </td>
+          </tr>`;
+            })
+            .join("") || '<tr><td colspan="6" class="muted">ยังไม่มีภารกิจ</td></tr>'
+        }</tbody>
+      </table></div>
+    </div>
+  `;
+
+  const form = panel.querySelector('[data-form="add-mission"]');
+  const questionsWrap = form.querySelector('[data-slot="questions"]');
+  let qCount = 0;
+
+  function addQuestionRow() {
+    const idx = qCount++;
+    const row = document.createElement("div");
+    row.className = "card";
+    row.style.background = "var(--surface-2)";
+    row.dataset.qrow = String(idx);
+    row.innerHTML = `
+      <div class="card-row"><strong>คำถามที่ ${idx + 1}</strong><button type="button" class="btn btn-sm btn-ghost" data-action="remove-question">ลบ</button></div>
+      <label class="field"><span>คำถาม</span><input class="input" name="q${idx}_text" required></label>
+      ${[0, 1, 2, 3]
+        .map(
+          (ci) => `
+        <label class="field" style="display:flex;align-items:center;gap:8px;">
+          <input type="radio" name="q${idx}_correct" value="${ci}" ${ci === 0 ? "required" : ""}>
+          <input class="input" name="q${idx}_choice${ci}" placeholder="ตัวเลือกที่ ${ci + 1}" ${ci < 2 ? "required" : ""} style="flex:1;">
+        </label>`
+        )
+        .join("")}
+      <label class="field"><span>คะแนนข้อนี้</span><input class="input" type="number" name="q${idx}_points" value="1" min="1"></label>
+    `;
+    row.querySelector('[data-action="remove-question"]').addEventListener("click", () => row.remove());
+    questionsWrap.appendChild(row);
+  }
+  addQuestionRow();
+  form.querySelector('[data-action="add-question"]').addEventListener("click", addQuestionRow);
+
+  form.querySelector('[data-field="type"]').addEventListener("change", (e) => {
+    form.querySelectorAll("[data-type-fields]").forEach((el) => {
+      el.style.display = el.dataset.typeFields === e.target.value ? "" : "none";
+    });
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const type = fd.get("type");
+    const classId = fd.get("classId");
+    const title = fd.get("title").trim();
+    const repeat = fd.get("repeat");
+    let content = {};
+    let points = 0;
+
+    if (type === "quiz") {
+      const questions = [];
+      questionsWrap.querySelectorAll("[data-qrow]").forEach((row) => {
+        const idx = row.dataset.qrow;
+        const qText = fd.get(`q${idx}_text`);
+        if (!qText) return;
+        const choices = [0, 1, 2, 3].map((ci) => fd.get(`q${idx}_choice${ci}`)).filter(Boolean);
+        const correctIndex = Number(fd.get(`q${idx}_correct`));
+        const qp = Number(fd.get(`q${idx}_points`)) || 1;
+        questions.push({ q: qText, choices, correctIndex, points: qp });
+        points += qp;
+      });
+      if (questions.length === 0) {
+        toast("เพิ่มอย่างน้อย 1 คำถาม");
+        return;
+      }
+      content = { questions };
+    } else if (type === "reading") {
+      points = Number(fd.get("readingPoints")) || 10;
+      content = {
+        text: fd.get("readingText") || "",
+        prompt: fd.get("readingPrompt") || "",
+        minLength: Number(fd.get("minLength")) || 40,
+      };
+    } else {
+      points = Number(fd.get("challengePoints")) || 10;
+      content = { description: fd.get("challengeDesc") || "" };
+    }
+
+    await addDoc(collection(db, "missions"), {
+      classId,
+      title,
+      type,
+      repeat,
+      points,
+      content,
+      active: true,
+      createdAt: serverTimestamp(),
+    });
+    toast("สร้างภารกิจแล้ว");
+    refreshAndRerender("missions");
+  });
+
+  panel.querySelectorAll("[data-toggle-mission]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const active = btn.dataset.active === "true";
+      await updateDoc(doc(db, "missions", btn.dataset.toggleMission), { active: !active });
+      refreshAndRerender("missions");
+    });
+  });
+  panel.querySelectorAll("[data-del-mission]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("ยืนยันลบภารกิจนี้?")) return;
+      await deleteDoc(doc(db, "missions", btn.dataset.delMission));
+      refreshAndRerender("missions");
+    });
+  });
+}
+
+/** ------------------------------------------------------------------ settings */
+
+function renderSettingsPanel(panel, data) {
+  const cfg = data.cfg || {};
+  panel.innerHTML = `
+    <div class="card">
+      <h2>ช่วงเวลาเช็คอิน</h2>
+      <p class="text-sm muted">ปล่อยว่างถ้าไม่ต้องการจำกัดเวลา</p>
+      <form data-form="settings-window">
+        <label class="field"><span>เริ่ม</span><input class="input" type="time" name="checkinStart" value="${cfg.checkinStart || ""}"></label>
+        <label class="field"><span>สิ้นสุด</span><input class="input" type="time" name="checkinEnd" value="${cfg.checkinEnd || ""}"></label>
+        <label class="field"><span>แจ้งเตือนถ้าไม่ใช้งานเกิน (วัน)</span><input class="input" type="number" name="inactivityDays" value="${cfg.inactivityDays || 3}" min="1"></label>
+        <button class="btn btn-primary" type="submit">บันทึก</button>
+      </form>
+    </div>
+    <div class="card">
+      <h2>โค้ดเช็คอินของวันนี้</h2>
+      <p class="text-sm muted">โค้ดนี้เปลี่ยนทุกวันอัตโนมัติ ใช้เทียบกับรูปที่นักเรียนส่งมาตอนตรวจสอบในแท็บ "แจ้งเตือน"</p>
+      <p style="font-family:var(--font-display);font-size:1.8rem;font-weight:700;" data-slot="today-code">…</p>
+    </div>
+  `;
+
+  panel.querySelector('[data-form="settings-window"]').addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await setDoc(
+      doc(db, "config", "app"),
+      {
+        checkinStart: fd.get("checkinStart") || null,
+        checkinEnd: fd.get("checkinEnd") || null,
+        inactivityDays: Number(fd.get("inactivityDays")) || 3,
+        checkinSalt: cfg.checkinSalt,
+      },
+      { merge: true }
+    );
+    toast("บันทึกการตั้งค่าแล้ว");
+    refreshAndRerender("settings");
+  });
+
+  dailyCode(todayStr(), cfg.checkinSalt || "").then((code) => {
+    const codeEl = panel.querySelector('[data-slot="today-code"]');
+    if (codeEl) codeEl.textContent = code;
+  });
+}
