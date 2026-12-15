@@ -233,14 +233,18 @@ function renderOverviewPanel(panel, data) {
   });
 }
 
-async function manualCheckin(studentId, student) {
-  const dateStr = todayStr();
-  const sessionsSoFar = (currentData?.todayCheckins?.[studentId] || []).length;
-  if (sessionsSoFar >= MAX_SESSIONS_PER_DAY) {
-    throw new Error(`เช็คชื่อครบ ${MAX_SESSIONS_PER_DAY} คาบของวันนี้แล้ว`);
+/**
+ * เช็คชื่อแทนนักเรียน 1 คนสำหรับ "วันที่" ที่ระบุ (ใช้ได้ทั้งวันนี้ และย้อนหลังตอนนำเข้าจากใบกระดาษ)
+ * ไม่แตะ lastActiveAt เพราะเป็นครูที่กดแทน ไม่ใช่เด็กเข้าแอปเอง
+ * (ไม่งั้นจะไปบดบังการแจ้งเตือน "ไม่ใช้งาน" ที่ควรสะท้อนพฤติกรรมจริงของเด็ก)
+ */
+async function manualCheckinForDate(studentId, student, dateStr) {
+  const q = query(collection(db, "checkins"), where("studentId", "==", studentId), where("dateStr", "==", dateStr));
+  const snap = await getDocs(q);
+  if (snap.size >= MAX_SESSIONS_PER_DAY) {
+    return { skipped: true };
   }
-  const sessionNo = sessionsSoFar + 1;
-  const isFirstSessionToday = sessionsSoFar === 0;
+  const sessionNo = snap.size + 1;
   const authData = currentData?.authMap?.[studentId];
   await addDoc(collection(db, "checkins"), {
     uid: authData?.claimedUid || auth.currentUser.uid,
@@ -256,14 +260,24 @@ async function manualCheckin(studentId, student) {
     flagReasons: [],
     manualByTeacher: true,
   });
-  // ไม่แตะ lastActiveAt ตรงนี้ เพราะเป็นครูที่กดแทน ไม่ใช่เด็กเข้าแอปเอง
-  // (ไม่งั้นจะไปบดบังการแจ้งเตือน "ไม่ใช้งาน" ที่ควรสะท้อนพฤติกรรมจริงของเด็ก)
+
   const updates = { totalPoints: increment(5) };
-  if (isFirstSessionToday) {
+  // อัปเดตสตรีค/วันที่เช็คชื่อล่าสุดเฉพาะตอนวันที่นี้ไม่เก่ากว่าที่บันทึกไว้แล้ว
+  // กันไม่ให้การนำเข้าย้อนหลัง (ถ้าทำไม่เรียงวัน) ไปทำให้สตรีคปัจจุบันของเด็กผิดเพี้ยน
+  const isNewestSoFar = !student.lastCheckinDate || dateStr >= student.lastCheckinDate;
+  if (sessionNo === 1 && isNewestSoFar) {
     updates.lastCheckinDate = dateStr;
     updates.streak = nextStreak(student.lastCheckinDate, student.streak, dateStr);
   }
   await updateDoc(doc(db, "students", studentId), updates);
+  return { skipped: false };
+}
+
+async function manualCheckin(studentId, student) {
+  const result = await manualCheckinForDate(studentId, student, todayStr());
+  if (result.skipped) {
+    throw new Error(`เช็คชื่อครบ ${MAX_SESSIONS_PER_DAY} คาบของวันนี้แล้ว`);
+  }
 }
 
 /** ------------------------------------------------------------------ attendance */
@@ -449,6 +463,27 @@ function renderClassesPanel(panel, data) {
     </div>
 
     <div class="card">
+      <h2>นำเข้าเช็คชื่อย้อนหลัง (จากใบรายชื่อกระดาษ)</h2>
+      <p class="text-sm muted">ใช้ <strong>ครั้งเดียว</strong> ตอนเริ่มระบบ เพื่อย้อนกรอกการเช็คชื่อที่เคยจดในกระดาษไว้ก่อนหน้านี้ ให้ % การเข้าเรียนถูกต้องตั้งแต่สัปดาห์แรก
+      เลือกห้อง + วันที่เรียนจริง แล้วติ๊กว่าใครมาเรียนวันนั้นบ้าง — ถ้าวิชานั้นเรียน 2 คาบในวันเดียว ให้ทำฟอร์มนี้ซ้ำอีกครั้งสำหรับคาบที่ 2 (เลือกวันที่เดิม)<br>
+      <strong>ครั้งต่อไปหลังจากนี้ ให้นักเรียนเช็คชื่อด้วยตัวเองผ่านแอปตามปกติ ไม่ต้องใช้ฟอร์มนี้แล้ว</strong></p>
+      <form data-form="backfill-attendance">
+        <label class="field"><span>ห้องเรียน</span>
+          <select class="input" name="classId" ${classes.length ? "required" : "disabled"}>
+            ${classes.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field"><span>วันที่เรียน</span><input class="input" type="date" name="dateStr" max="${todayStr()}" required ${classes.length ? "" : "disabled"}></label>
+        <div data-slot="backfill-roster" class="section-gap"></div>
+        <div class="flex-gap" style="margin-bottom:10px;">
+          <button type="button" class="btn btn-ghost btn-sm" data-action="select-all">เลือกทั้งหมด</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-action="select-none">ไม่เลือกเลย</button>
+        </div>
+        <button class="btn btn-primary" type="submit" ${classes.length ? "" : "disabled"}>บันทึกเช็คชื่อย้อนหลัง</button>
+      </form>
+    </div>
+
+    <div class="card">
       <h2>รายชื่อนักเรียนทั้งหมด</h2>
       <p class="text-sm muted">กันคนอื่นเข้าใช้ด้วยรหัสของเพื่อน: ต้องรู้ทั้งรหัสนักเรียน <strong>และ</strong> PIN ที่ครูแจกให้เท่านั้น แต่ละรหัสผูกกับเครื่องแรกที่ล็อกอินสำเร็จ</p>
       <div class="table-wrap"><table class="data">
@@ -604,6 +639,71 @@ function renderClassesPanel(panel, data) {
       btn.textContent = "เพิ่ม/อัปเดตรายชื่อ";
     }
   });
+
+  const backfillForm = panel.querySelector('[data-form="backfill-attendance"]');
+  if (backfillForm) {
+    const backfillClassSelect = backfillForm.querySelector('[name="classId"]');
+    const backfillRosterEl = slot(panel, "backfill-roster");
+
+    const renderBackfillRoster = () => {
+      const list = students.filter((s) => s.classId === backfillClassSelect.value);
+      backfillRosterEl.innerHTML = list.length
+        ? list
+            .map(
+              (s) =>
+                `<label style="display:flex;align-items:center;gap:8px;padding:4px 0;">
+                  <input type="checkbox" name="present" value="${s.id}" checked> ${escapeHtml(s.name)}
+                </label>`
+            )
+            .join("")
+        : `<p class="muted text-sm">ห้องนี้ยังไม่มีรายชื่อนักเรียน</p>`;
+    };
+    backfillClassSelect?.addEventListener("change", renderBackfillRoster);
+    if (classes.length) renderBackfillRoster();
+
+    panel.querySelector('[data-action="select-all"]')?.addEventListener("click", () => {
+      backfillRosterEl.querySelectorAll('input[type="checkbox"]').forEach((cb) => (cb.checked = true));
+    });
+    panel.querySelector('[data-action="select-none"]')?.addEventListener("click", () => {
+      backfillRosterEl.querySelectorAll('input[type="checkbox"]').forEach((cb) => (cb.checked = false));
+    });
+
+    backfillForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(backfillForm);
+      const dateStr = fd.get("dateStr");
+      const presentIds = fd.getAll("present");
+      if (!dateStr) return;
+      if (presentIds.length === 0) {
+        toast("ยังไม่ได้ติ๊กว่าใครมาเรียนเลย");
+        return;
+      }
+      const btn = backfillForm.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      btn.textContent = "กำลังบันทึก…";
+      let added = 0;
+      let skipped = 0;
+      try {
+        for (const studentId of presentIds) {
+          const student = students.find((s) => s.id === studentId);
+          if (!student) continue;
+          const result = await manualCheckinForDate(studentId, student, dateStr);
+          if (result.skipped) skipped++;
+          else added++;
+        }
+        toast(
+          `บันทึกเช็คชื่อย้อนหลังวันที่ ${dateStr} แล้ว ${added} คน` +
+            (skipped ? ` · ข้าม ${skipped} คน (มีเช็คชื่อวันนั้นครบ ${MAX_SESSIONS_PER_DAY} คาบแล้ว)` : "")
+        );
+        refreshAndRerender("classes");
+      } catch (err) {
+        toast("เกิดข้อผิดพลาด: " + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "บันทึกเช็คชื่อย้อนหลัง";
+      }
+    });
+  }
 
   panel.querySelectorAll("[data-reset-claim]").forEach((btn) => {
     btn.addEventListener("click", async () => {
