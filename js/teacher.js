@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121706";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121706";
+} from "./db.js?v=2026121707";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121707";
 import {
-  todayStr, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
+  todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121706";
+} from "./utils.js?v=2026121707";
 
 let currentData = null;
 let currentTab = "overview";
@@ -52,6 +52,7 @@ export async function renderTeacherLogin() {
 const tabRenderers = {
   overview: renderOverviewPanel,
   attendance: renderAttendancePanel,
+  photos: renderPhotosPanel,
   alerts: renderAlertsPanel,
   classes: renderClassesPanel,
   missions: renderMissionsPanel,
@@ -388,6 +389,129 @@ function renderAttendancePanel(panel, data) {
       </div>`;
     })
     .join("");
+}
+
+/** ------------------------------------------------------------------ photos */
+
+// เก็บตัวกรองไว้ข้ามการ re-render ของแท็บนี้ (ไม่ต้องรีเซ็ตทุกครั้งที่สลับแท็บไปมา)
+const photosFilters = { dateStr: todayStr(), classId: "", subjectId: "", start: "", end: "" };
+
+function renderPhotosPanel(panel, data) {
+  const { classes, subjects, students } = data;
+  const studentMap = Object.fromEntries(students.map((s) => [s.id, s]));
+  const subjectMap = Object.fromEntries(subjects.map((s) => [s.id, s]));
+
+  const subjOptionsFor = (classId) => {
+    const list = subjects.filter((s) => !classId || s.classId === classId);
+    return (
+      `<option value="">ทุกวิชา</option>` +
+      list.map((s) => `<option value="${s.id}" ${photosFilters.subjectId === s.id ? "selected" : ""}>${escapeHtml(s.name)}</option>`).join("")
+    );
+  };
+  // ถ้าวิชาที่เลือกไว้ไม่ได้อยู่ในห้องที่เลือก (หรือห้องถูกล้าง) ให้เคลียร์ทิ้ง กันเงื่อนไขขัดแย้งกันเอง
+  if (photosFilters.subjectId) {
+    const subj = subjectMap[photosFilters.subjectId];
+    if (!subj || (photosFilters.classId && subj.classId !== photosFilters.classId)) photosFilters.subjectId = "";
+  }
+
+  panel.innerHTML = `
+    <div class="card">
+      <h2>รูปเช็คอิน</h2>
+      <p class="text-sm muted">ดูรูปถ่ายตอนเช็คชื่อย้อนหลังได้ เลือกวันที่ / ห้อง / วิชา (และช่วงเวลาถ้าอยากดูเฉพาะคาบใดคาบหนึ่ง)</p>
+      <div class="flex-gap" style="align-items:flex-end;">
+        <label class="field" style="margin-bottom:0;"><span>วันที่</span><input class="input" type="date" data-filter="dateStr" value="${photosFilters.dateStr}"></label>
+        <label class="field" style="margin-bottom:0;"><span>ห้อง</span><select class="input" data-filter="classId">
+          <option value="">ทุกห้อง</option>
+          ${classes.map((c) => `<option value="${c.id}" ${photosFilters.classId === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
+        </select></label>
+        <label class="field" style="margin-bottom:0;" data-slot="subject-field"><span>วิชา</span><select class="input" data-filter="subjectId">${subjOptionsFor(photosFilters.classId)}</select></label>
+        <label class="field" style="margin-bottom:0;"><span>ตั้งแต่เวลา</span><input class="input" type="time" data-filter="start" value="${photosFilters.start}"></label>
+        <label class="field" style="margin-bottom:0;"><span>ถึงเวลา</span><input class="input" type="time" data-filter="end" value="${photosFilters.end}"></label>
+      </div>
+      <div class="section-gap" data-slot="results"><div class="empty-state">กำลังโหลด…</div></div>
+    </div>
+  `;
+
+  const resultsEl = slot(panel, "results");
+
+  async function loadAndRenderResults() {
+    resultsEl.innerHTML = `<div class="empty-state">กำลังโหลด…</div>`;
+    let list;
+    try {
+      const snap = await getDocs(query(collection(db, "checkins"), where("dateStr", "==", photosFilters.dateStr)));
+      list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch (err) {
+      resultsEl.innerHTML = `<div class="empty-state">โหลดไม่สำเร็จ: ${escapeHtml(err.message)}</div>`;
+      return;
+    }
+
+    if (photosFilters.classId) list = list.filter((c) => c.classId === photosFilters.classId);
+    if (photosFilters.subjectId) list = list.filter((c) => c.subjectId === photosFilters.subjectId);
+    if (photosFilters.start || photosFilters.end) {
+      list = list.filter((c) => {
+        if (!c.timestamp) return false;
+        const hhmm = timeHHMM(c.timestamp);
+        return withinWindow(hhmm, photosFilters.start || "00:00", photosFilters.end || "23:59");
+      });
+    }
+    list.sort((a, b) => (a.timestamp?.seconds || 0) - (b.timestamp?.seconds || 0));
+
+    if (list.length === 0) {
+      resultsEl.innerHTML = `<div class="empty-state">ไม่มีเช็คอินตรงกับเงื่อนไขที่เลือก</div>`;
+      return;
+    }
+
+    resultsEl.innerHTML = `
+      <p class="text-sm muted" style="margin-bottom:10px;">พบ ${list.length} รายการ</p>
+      <div class="photo-grid">
+        ${list
+          .map((c) => {
+            const s = studentMap[c.studentId];
+            const subj = subjectMap[c.subjectId];
+            const timeStr = c.timestamp ? timeHHMM(c.timestamp) : "—";
+            let pill;
+            if (c.flagged) pill = '<span class="pill pill-warn">⚠️ น่าสงสัย</span>';
+            else if (c.manualByTeacher) pill = '<span class="pill pill-neutral">✅ ครูเช็คให้</span>';
+            else pill = '<span class="pill pill-good">✅ สำเร็จ</span>';
+            const photoHtml = c.photo
+              ? `<img class="photo-thumb" data-img src="${c.photo}" alt="รูปเช็คอิน">`
+              : `<div class="empty-state" style="height:140px;display:flex;align-items:center;justify-content:center;padding:0;">ไม่มีรูป</div>`;
+            return `<div class="photo-card">
+              ${photoHtml}
+              <div style="margin-top:8px;">
+                <strong class="text-sm">${escapeHtml(s?.name || "(ไม่พบชื่อ)")}</strong>
+                <div class="text-sm muted">${escapeHtml(subj?.name || "—")} · ${timeStr} น.</div>
+                <div style="margin-top:4px;">${pill}</div>
+              </div>
+            </div>`;
+          })
+          .join("")}
+      </div>
+    `;
+
+    resultsEl.querySelectorAll("[data-img]").forEach((img) => {
+      img.addEventListener("click", () => {
+        const backdrop = openModal("tpl-image-preview");
+        slot(backdrop, "full").src = img.src;
+      });
+    });
+  }
+
+  panel.querySelectorAll("[data-filter]").forEach((el) => {
+    el.addEventListener("change", () => {
+      photosFilters[el.dataset.filter] = el.value;
+      if (el.dataset.filter === "classId") {
+        if (photosFilters.subjectId) {
+          const subj = subjectMap[photosFilters.subjectId];
+          if (!subj || (photosFilters.classId && subj.classId !== photosFilters.classId)) photosFilters.subjectId = "";
+        }
+        slot(panel, "subject-field").querySelector("select").innerHTML = subjOptionsFor(photosFilters.classId);
+      }
+      loadAndRenderResults();
+    });
+  });
+
+  loadAndRenderResults();
 }
 
 /** ------------------------------------------------------------------ alerts */
