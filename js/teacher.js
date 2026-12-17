@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121709";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121709";
+} from "./db.js?v=2026121710";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121710";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121709";
+} from "./utils.js?v=2026121710";
 
 let currentData = null;
 let currentTab = "overview";
@@ -53,6 +53,7 @@ const tabRenderers = {
   overview: renderOverviewPanel,
   attendance: renderAttendancePanel,
   photos: renderPhotosPanel,
+  history: renderHistoryPanel,
   alerts: renderAlertsPanel,
   classes: renderClassesPanel,
   missions: renderMissionsPanel,
@@ -100,16 +101,20 @@ async function refreshAndRerender(tabName) {
 }
 
 async function loadData() {
-  const [classesSnap, studentsSnap, missionsSnap, subjectsSnap] = await Promise.all([
+  const [classesSnap, studentsSnap, missionsSnap, subjectsSnap, submissionsSnap] = await Promise.all([
     getDocs(collection(db, "classes")),
     getDocs(collection(db, "students")),
     getDocs(collection(db, "missions")),
     getDocs(collection(db, "subjects")),
+    getDocs(collection(db, "submissions")),
   ]);
   const classes = classesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const students = studentsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const missions = missionsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const subjects = subjectsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const submissions = submissionsSnap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (b.completedAt?.seconds || 0) - (a.completedAt?.seconds || 0));
 
   const authSnap = await getDocs(collection(db, "studentAuth"));
   const authMap = {};
@@ -156,7 +161,7 @@ async function loadData() {
     await setDoc(cfgRef, cfg);
   }
 
-  return { classes, students, missions, subjects, flags, todayCheckins, attendanceCounts, cfg, authMap };
+  return { classes, students, missions, subjects, submissions, flags, todayCheckins, attendanceCounts, cfg, authMap };
 }
 
 function relativeTime(ms) {
@@ -535,6 +540,93 @@ function renderPhotosPanel(panel, data) {
   });
 
   loadAndRenderResults();
+}
+
+/** ------------------------------------------------------------------ mission history (tab-switch behavior) */
+
+const historyFilters = { studentId: "" };
+
+function renderHistoryPanel(panel, data) {
+  const { classes, students, missions, submissions } = data;
+  const missionMap = Object.fromEntries(missions.map((m) => [m.id, m]));
+  const classMap = Object.fromEntries(classes.map((c) => [c.id, c]));
+  const icons = { quiz: "📝", reading: "📖", challenge: "⭐" };
+
+  if (students.length === 0) {
+    panel.innerHTML = `<div class="empty-state">ยังไม่มีนักเรียน</div>`;
+    return;
+  }
+
+  const sortedStudents = students.slice().sort((a, b) => a.name.localeCompare(b.name, "th"));
+  if (!historyFilters.studentId || !students.some((s) => s.id === historyFilters.studentId)) {
+    historyFilters.studentId = sortedStudents[0].id;
+  }
+
+  panel.innerHTML = `
+    <div class="card">
+      <h2>ประวัติทำภารกิจ & การออกจากหน้าระหว่างทำ</h2>
+      <p class="text-sm muted">
+        ตอนนักเรียนทำแบบทดสอบ/ภารกิจ ระบบจะนับไว้ว่าสลับออกจากหน้านี้ (เปลี่ยนแท็บ/สลับไปแอปอื่น) กี่ครั้งระหว่างทำ
+        เป็นข้อมูลประกอบการพิจารณาเท่านั้น ไม่ได้บล็อกการสลับ — เลือกนักเรียนด้านล่างเพื่อดูประวัติทีละคน
+        (หน้านี้เปิดโชว์ให้ผู้ปกครองดูตรงๆ ได้เลย)
+      </p>
+      <label class="field"><span>เลือกนักเรียน</span>
+        <select class="input" data-filter="studentId">
+          ${sortedStudents
+            .map(
+              (s) =>
+                `<option value="${s.id}" ${historyFilters.studentId === s.id ? "selected" : ""}>${escapeHtml(s.name)} (${escapeHtml(classMap[s.classId]?.name || "—")})</option>`
+            )
+            .join("")}
+        </select>
+      </label>
+      <div class="section-gap" data-slot="results"></div>
+    </div>
+  `;
+
+  function renderResults() {
+    const list = submissions
+      .filter((s) => s.studentId === historyFilters.studentId)
+      .sort((a, b) => (b.completedAt?.seconds || 0) - (a.completedAt?.seconds || 0));
+    const totalSwitches = list.reduce((sum, s) => sum + (s.tabSwitchCount || 0), 0);
+
+    const summaryHtml = `
+      <div class="stat-grid" style="margin-bottom:16px;">
+        <div class="stat-tile"><div class="num">${list.length}</div><div class="label">ภารกิจที่ทำแล้ว</div></div>
+        <div class="stat-tile"><div class="num">${totalSwitches}</div><div class="label">จำนวนครั้งที่ออกจากหน้ารวม</div></div>
+      </div>
+    `;
+
+    const rowsHtml = list.length
+      ? list
+          .map((sub) => {
+            const mission = missionMap[sub.missionId];
+            const switches = sub.tabSwitchCount || 0;
+            const awaySec = sub.tabAwaySec || 0;
+            const switchHtml =
+              switches > 0
+                ? `<span class="pill pill-warn">⚠️ ออกจากหน้า ${switches} ครั้ง${awaySec ? ` (~${awaySec} วิ)` : ""}</span>`
+                : `<span class="pill pill-good">ไม่ออกจากหน้าเลย</span>`;
+            return `<div class="card-row" style="padding:10px 0;border-bottom:1px solid var(--border);">
+              <div>
+                <strong class="text-sm">${icons[sub.type] || "•"} ${escapeHtml(mission?.title || "(ลบภารกิจนี้ไปแล้ว)")}</strong>
+                <div class="text-sm muted">${sub.dateStr}${sub.completedAt ? ` · ${timeHHMM(sub.completedAt)} น.` : ""} · ${sub.pointsAwarded ?? 0} คะแนน</div>
+              </div>
+              ${switchHtml}
+            </div>`;
+          })
+          .join("")
+      : `<div class="empty-state">นักเรียนคนนี้ยังไม่ได้ส่งภารกิจเลย</div>`;
+
+    slot(panel, "results").innerHTML = summaryHtml + rowsHtml;
+  }
+
+  panel.querySelector('[data-filter="studentId"]').addEventListener("change", (e) => {
+    historyFilters.studentId = e.target.value;
+    renderResults();
+  });
+
+  renderResults();
 }
 
 /** ------------------------------------------------------------------ alerts */

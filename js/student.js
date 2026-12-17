@@ -1,13 +1,13 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
   getDocs, serverTimestamp, increment, setDoc,
-} from "./db.js?v=2026121709";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121709";
+} from "./db.js?v=2026121710";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121710";
 import {
   todayStr, formatDateTime, dailyCode, resizeImage,
   averageHash, escapeHtml, sha256Hex, nextStreak, withTimeout,
   getCurrentLocation, distanceMeters,
-} from "./utils.js?v=2026121709";
+} from "./utils.js?v=2026121710";
 
 /** ------------------------------------------------------------------ onboarding */
 
@@ -463,7 +463,7 @@ async function renderMissionList(container, student, studentId, studentRef) {
     });
 }
 
-async function submitMission(mission, studentId, studentRef, pointsAwarded, data) {
+async function submitMission(mission, studentId, studentRef, pointsAwarded, data, tabInfo = {}) {
   await addDoc(collection(db, "submissions"), {
     uid: auth.currentUser.uid,
     studentId,
@@ -474,12 +474,57 @@ async function submitMission(mission, studentId, studentRef, pointsAwarded, data
     dateStr: todayStr(),
     pointsAwarded,
     data,
+    tabSwitchCount: tabInfo.hiddenCount ?? 0,
+    tabAwaySec: tabInfo.awaySec ?? 0,
   });
   await updateDoc(studentRef, { totalPoints: increment(pointsAwarded), lastActiveAt: serverTimestamp() });
 }
 
+/**
+ * นับจำนวนครั้ง/เวลาที่สลับออกจากแท็บนี้ระหว่างทำภารกิจ (สลับแอป/เปิดแท็บอื่น/ล็อกเครื่อง ฯลฯ)
+ * เป็นแค่สัญญาณประกอบให้ครู/ผู้ปกครองดูพฤติกรรม ไม่ใช่การบล็อก - เด็กยังสลับได้ปกติ แค่ระบบนับไว้
+ */
+function createTabSwitchTracker() {
+  let hiddenCount = 0;
+  let hiddenSince = null;
+  let awayMs = 0;
+  let stopped = false;
+  const onVisibility = () => {
+    if (document.hidden) {
+      hiddenCount++;
+      hiddenSince = Date.now();
+    } else if (hiddenSince) {
+      awayMs += Date.now() - hiddenSince;
+      hiddenSince = null;
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  return {
+    stop() {
+      if (stopped) return { hiddenCount, awaySec: Math.round(awayMs / 1000) };
+      stopped = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (hiddenSince) {
+        awayMs += Date.now() - hiddenSince;
+        hiddenSince = null;
+      }
+      return { hiddenCount, awaySec: Math.round(awayMs / 1000) };
+    },
+  };
+}
+
+/** หยุดนับอัตโนมัติถ้าปิด modal โดยไม่ส่งงาน (ปุ่มปิด/คลิกฉากหลัง) กันลิสเนอร์ค้างไปนับภารกิจถัดไปด้วย */
+function attachTrackerCleanup(backdrop, tracker) {
+  backdrop.addEventListener("click", (e) => {
+    if (e.target === backdrop) tracker.stop();
+  });
+  backdrop.querySelectorAll('[data-action="close-modal"]').forEach((b) => b.addEventListener("click", () => tracker.stop()));
+}
+
 function openQuizMission(mission, studentId, studentRef) {
   const backdrop = openModal("tpl-mission-quiz");
+  const tracker = createTabSwitchTracker();
+  attachTrackerCleanup(backdrop, tracker);
   const modal = backdrop.querySelector(".modal");
   slot(modal, "title").textContent = mission.title;
   const form = modal.querySelector('[data-form="quiz"]');
@@ -519,7 +564,8 @@ function openQuizMission(mission, studentId, studentRef) {
     });
     const btn = form.querySelector('button[type="submit"]');
     btn.disabled = true;
-    await submitMission(mission, studentId, studentRef, earned, { answers, score: earned, max: total });
+    const tabInfo = tracker.stop();
+    await submitMission(mission, studentId, studentRef, earned, { answers, score: earned, max: total }, tabInfo);
     closeModal(backdrop);
     toast(`ส่งคำตอบแล้ว ได้ ${earned}/${total} คะแนน 🎉`);
     goto("");
@@ -528,6 +574,8 @@ function openQuizMission(mission, studentId, studentRef) {
 
 function openReadingMission(mission, studentId, studentRef) {
   const backdrop = openModal("tpl-mission-reading");
+  const tracker = createTabSwitchTracker();
+  attachTrackerCleanup(backdrop, tracker);
   const modal = backdrop.querySelector(".modal");
   slot(modal, "title").textContent = mission.title;
   slot(modal, "passage").textContent = mission.content?.text || "";
@@ -545,7 +593,8 @@ function openReadingMission(mission, studentId, studentRef) {
     }
     const btn = form.querySelector('button[type="submit"]');
     btn.disabled = true;
-    await submitMission(mission, studentId, studentRef, mission.points, { reflection });
+    const tabInfo = tracker.stop();
+    await submitMission(mission, studentId, studentRef, mission.points, { reflection }, tabInfo);
     closeModal(backdrop);
     toast(`ส่งงานแล้ว +${mission.points} คะแนน 🎉`);
     goto("");
@@ -554,6 +603,8 @@ function openReadingMission(mission, studentId, studentRef) {
 
 function openChallengeMission(mission, studentId, studentRef) {
   const backdrop = openModal("tpl-mission-challenge");
+  const tracker = createTabSwitchTracker();
+  attachTrackerCleanup(backdrop, tracker);
   const modal = backdrop.querySelector(".modal");
   slot(modal, "title").textContent = mission.title;
   slot(modal, "desc").textContent = mission.content?.description || "";
@@ -565,7 +616,8 @@ function openChallengeMission(mission, studentId, studentRef) {
     const note = String(fd.get("note") || "").trim();
     const btn = form.querySelector('button[type="submit"]');
     btn.disabled = true;
-    await submitMission(mission, studentId, studentRef, mission.points, { note });
+    const tabInfo = tracker.stop();
+    await submitMission(mission, studentId, studentRef, mission.points, { note }, tabInfo);
     closeModal(backdrop);
     toast(`ทำสำเร็จ! +${mission.points} คะแนน 🎉`);
     goto("");
