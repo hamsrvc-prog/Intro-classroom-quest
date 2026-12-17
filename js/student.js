@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
   getDocs, serverTimestamp, increment, setDoc,
-} from "./db.js?v=2026121702";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121702";
+} from "./db.js?v=2026121703";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121703";
 import {
   todayStr, timeHHMM, formatDateTime, withinWindow, dailyCode, resizeImage,
-  averageHash, escapeHtml, sha256Hex, nextStreak,
-} from "./utils.js?v=2026121702";
+  averageHash, escapeHtml, sha256Hex, nextStreak, withTimeout,
+} from "./utils.js?v=2026121703";
 
 /** ------------------------------------------------------------------ onboarding */
 
@@ -37,14 +37,14 @@ export async function renderOnboarding() {
     btn.disabled = true;
     btn.textContent = "กำลังตรวจสอบ…";
     try {
-      const snap = await getDoc(doc(db, "students", studentId));
+      const snap = await withTimeout(getDoc(doc(db, "students", studentId)));
       if (!snap.exists()) {
         errEl.textContent = "ไม่พบรหัสนี้ในระบบ กรุณาตรวจสอบอีกครั้งหรือติดต่อครู";
         return;
       }
       const data = snap.data();
       foundId = studentId;
-      const classSnap = await getDoc(doc(db, "classes", data.classId));
+      const classSnap = await withTimeout(getDoc(doc(db, "classes", data.classId)));
       confirmNameEl.textContent = data.name;
       confirmClassEl.textContent = classSnap.exists() ? classSnap.data().name : "—";
       pinErrEl.textContent = "";
@@ -76,15 +76,19 @@ export async function renderOnboarding() {
     try {
       const uid = auth.currentUser.uid;
       const pinAttemptHash = await sha256Hex(pin + ":" + foundId);
-      await updateDoc(doc(db, "studentAuth", foundId), {
-        claimedUid: uid,
-        claimedAt: serverTimestamp(),
-        pinAttemptHash,
-      });
+      await withTimeout(
+        updateDoc(doc(db, "studentAuth", foundId), {
+          claimedUid: uid,
+          claimedAt: serverTimestamp(),
+          pinAttemptHash,
+        })
+      );
       rememberStudentId(uid, foundId);
       goto("");
     } catch (err) {
-      pinErrEl.textContent = "เข้าสู่ระบบไม่สำเร็จ: PIN ไม่ถูกต้อง หรือรหัสนี้ถูกใช้ที่เครื่องอื่นไปแล้ว กรุณาตรวจสอบกับครู";
+      pinErrEl.textContent = err.message.includes("เครือข่าย")
+        ? err.message
+        : "เข้าสู่ระบบไม่สำเร็จ: PIN ไม่ถูกต้อง หรือรหัสนี้ถูกใช้ที่เครื่องอื่นไปแล้ว กรุณาตรวจสอบกับครู";
       btn.disabled = false;
       btn.textContent = "เข้าสู่ระบบ";
     }
@@ -254,8 +258,10 @@ function openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId) {
     btn.disabled = true;
     btn.textContent = "กำลังบันทึก…";
     try {
-      const { flagged, newStreak, sessionNo, isFirstSessionToday } = await writeCheckin(
-        studentRef, studentId, student, dataUrl, hash, code, cfg
+      const { flagged, newStreak, sessionNo, isFirstSessionToday } = await withTimeout(
+        writeCheckin(studentRef, studentId, student, dataUrl, hash, code, cfg),
+        30000,
+        "เครือข่ายช้าเกินไป (อัปโหลดรูปใช้เวลานาน) กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง"
       );
       closeModal(backdrop);
       const sessionLabel = sessionNo > 1 ? `คาบที่ ${sessionNo} ` : "";

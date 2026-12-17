@@ -146,3 +146,24 @@ export function nextStreak(lastCheckinDate, oldStreak, dateStr = todayStr()) {
 export function uuid() {
   return crypto.randomUUID ? crypto.randomUUID() : "id-" + Math.random().toString(36).slice(2) + Date.now();
 }
+
+/**
+ * กันปุ่มค้างตลอดไปตอนเน็ตช้า/หลุด (Firestore เขียนค้างไว้โดยไม่ reject ถ้าออฟไลน์)
+ * ถ้า promise ไม่เสร็จภายใน ms จะ reject ด้วยข้อความที่อ่านง่าย ให้ผู้ใช้กดลองใหม่ได้
+ * (งานเดิมที่ค้างอยู่ยังทำต่อเบื้องหลังตามปกติ ไม่ได้ถูกยกเลิกจริง)
+ */
+export function withTimeout(promise, ms = 15000, message = "เครือข่ายช้าเกินไป กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง") {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
