@@ -1,9 +1,9 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js";
-import { todayStr, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml } from "./utils.js";
+} from "./db.js?v=2026121701";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121701";
+import { todayStr, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml } from "./utils.js?v=2026121701";
 
 let currentData = null;
 let currentTab = "overview";
@@ -578,11 +578,19 @@ function renderClassesPanel(panel, data) {
     btn.textContent = "กำลังบันทึก…";
     try {
       for (const line of lines) {
-        // รองรับทั้งคั่นด้วย comma, tab (วางมาจาก Excel), หรือเว้นวรรคติดกันตั้งแต่ 2 ช่องขึ้นไป
-        const parts = line
-          .split(/,|\t|\s{2,}/)
-          .map((p) => p.trim())
-          .filter(Boolean);
+        // รองรับทั้งคั่นด้วย comma (รูปแบบเอกสาร) และ tab (วางมาจาก Excel/Google ชีตตรงๆ)
+        // ถ้าไม่มีทั้งคู่เลย (คั่นด้วยช่องว่างธรรมดา) ให้ตัดแค่คำแรกเป็นรหัส ที่เหลือทั้งหมดเป็นชื่อ
+        // เพื่อไม่ให้ชื่อที่มีช่องว่างคั่นคำ (เช่น "ชื่อ  นามสกุล") ถูกตัดแบ่งผิดพลาด
+        let parts;
+        if (line.includes("\t") || line.includes(",")) {
+          parts = line
+            .split(/\t|,/)
+            .map((p) => p.trim())
+            .filter(Boolean);
+        } else {
+          const m = line.match(/^(\S+)\s+(.+)$/);
+          parts = m ? [m[1], m[2].trim()] : [line];
+        }
         const [studentId, name, providedPin] = parts;
         if (!studentId || !name) {
           skipped++;

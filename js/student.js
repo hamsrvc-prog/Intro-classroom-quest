@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
   getDocs, serverTimestamp, increment, setDoc,
-} from "./db.js";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js";
+} from "./db.js?v=2026121701";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121701";
 import {
   todayStr, timeHHMM, formatDateTime, withinWindow, dailyCode, resizeImage,
   averageHash, escapeHtml, sha256Hex, nextStreak,
-} from "./utils.js";
+} from "./utils.js?v=2026121701";
 
 /** ------------------------------------------------------------------ onboarding */
 
