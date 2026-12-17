@@ -189,3 +189,31 @@ export function withTimeout(promise, ms = 15000, message = "เครือข�
     );
   });
 }
+
+/**
+ * ขอพิกัด GPS ปัจจุบันของเครื่องครั้งเดียว (ใช้ตอนเช็คชื่อเท่านั้น ไม่เก็บ/ขอซ้ำแบบติดตามต่อเนื่อง)
+ * คืนค่า null ถ้าไม่รองรับ/ไม่ได้รับอนุญาต/หมดเวลา แทนที่จะโยน error กันไม่ให้ไปบล็อกการเช็คชื่อทั้งขั้นตอน
+ */
+export function getCurrentLocation(timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve(null);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 }
+    );
+  });
+}
+
+/** ระยะทางตรงระหว่างสองพิกัด (หน่วยเมตร) ด้วยสูตร Haversine */
+export function distanceMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}

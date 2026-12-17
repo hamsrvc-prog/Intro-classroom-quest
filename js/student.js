@@ -1,12 +1,13 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
   getDocs, serverTimestamp, increment, setDoc,
-} from "./db.js?v=2026121708";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121708";
+} from "./db.js?v=2026121709";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121709";
 import {
   todayStr, formatDateTime, dailyCode, resizeImage,
   averageHash, escapeHtml, sha256Hex, nextStreak, withTimeout,
-} from "./utils.js?v=2026121708";
+  getCurrentLocation, distanceMeters,
+} from "./utils.js?v=2026121709";
 
 /** ------------------------------------------------------------------ onboarding */
 
@@ -190,6 +191,8 @@ async function renderCheckinCard(container, studentRef, student, studentId, clas
 }
 
 async function openCheckinFlow(studentRef, student, studentId, subject) {
+  // ขอพิกัดไว้ตั้งแต่ตอนนี้ (ขนานไปกับเปิดกล้อง) เพื่อไม่ให้รอนาน ไม่ได้ขอซ้ำระหว่างถ่ายรูป/ยืนยัน
+  const locationPromise = getCurrentLocation();
   let cfg = { checkinSalt: "classroom-quest-default" };
   try {
     const cfgSnap = await getDoc(doc(db, "config", "app"));
@@ -198,10 +201,10 @@ async function openCheckinFlow(studentRef, student, studentId, subject) {
     /* ignore, use defaults */
   }
   const code = await dailyCode(todayStr(), cfg.checkinSalt);
-  openCameraModal(code, cfg, studentRef, student, studentId, subject);
+  openCameraModal(code, cfg, studentRef, student, studentId, subject, locationPromise);
 }
 
-function openCameraModal(code, cfg, studentRef, student, studentId, subject) {
+function openCameraModal(code, cfg, studentRef, student, studentId, subject, locationPromise) {
   const backdrop = openModal("tpl-checkin-modal");
   const modal = backdrop.querySelector(".modal");
   slot(modal, "code").textContent = code;
@@ -228,7 +231,7 @@ function openCameraModal(code, cfg, studentRef, student, studentId, subject) {
     const { dataUrl, hash } = await captureFromFile(file, code);
     stopStream(stream);
     closeModal(backdrop);
-    openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId, subject);
+    openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId, subject, locationPromise);
   });
 
   modal.querySelector('[data-action="capture"]').addEventListener("click", async () => {
@@ -239,7 +242,7 @@ function openCameraModal(code, cfg, studentRef, student, studentId, subject) {
     const { dataUrl, hash } = await captureFromVideo(video, code);
     stopStream(stream);
     closeModal(backdrop);
-    openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId, subject);
+    openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId, subject, locationPromise);
   });
 
   modal.querySelector('[data-action="close-modal"]').addEventListener("click", () => stopStream(stream));
@@ -249,14 +252,14 @@ function stopStream(stream) {
   stream?.getTracks().forEach((t) => t.stop());
 }
 
-function openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId, subject) {
+function openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId, subject, locationPromise) {
   const backdrop = openModal("tpl-checkin-preview");
   const modal = backdrop.querySelector(".modal");
   slot(modal, "preview").src = dataUrl;
 
   modal.querySelector('[data-action="retake"]').addEventListener("click", () => {
     closeModal(backdrop);
-    openCameraModal(code, cfg, studentRef, student, studentId, subject);
+    openCameraModal(code, cfg, studentRef, student, studentId, subject, locationPromise);
   });
 
   modal.querySelector('[data-action="confirm-checkin"]').addEventListener("click", async (e) => {
@@ -264,8 +267,9 @@ function openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId, s
     btn.disabled = true;
     btn.textContent = "กำลังบันทึก…";
     try {
+      const location = await locationPromise;
       const { flagged, newStreak, isFirstCheckinToday } = await withTimeout(
-        writeCheckin(studentRef, studentId, student, dataUrl, hash, code, subject),
+        writeCheckin(studentRef, studentId, student, dataUrl, hash, code, subject, location, cfg),
         30000,
         "เครือข่ายช้าเกินไป (อัปโหลดรูปใช้เวลานาน) กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง"
       );
@@ -324,7 +328,7 @@ function burnCode(ctx, canvas, code) {
   ctx.fillText(code, canvas.width / 2, 10 + barH / 2);
 }
 
-async function writeCheckin(studentRef, studentId, student, photoDataUrl, hash, code, subject) {
+async function writeCheckin(studentRef, studentId, student, photoDataUrl, hash, code, subject, location, cfg) {
   const dateStr = todayStr();
   const classId = student.classId;
   const flagReasons = [];
@@ -341,6 +345,19 @@ async function writeCheckin(studentRef, studentId, student, photoDataUrl, hash, 
     flagReasons.push("ภาพซ้ำกับที่เคยส่งมาก่อน (ของตนเองหรือคนอื่น)");
   }
 
+  // เช็คว่าตำแหน่งตอนเช็คชื่ออยู่ในรัศมีวิทยาลัยหรือไม่ (กันถ่ายรูปไว้ก่อนแล้วมาเช็คอินจากที่อื่น)
+  let distance = null;
+  const hasCampusConfig = cfg?.campusLat != null && cfg?.campusLng != null;
+  if (!location) {
+    flagReasons.push("ไม่พบพิกัดตำแหน่ง (ไม่ได้อนุญาตให้เข้าถึงตำแหน่งที่ตั้ง หรืออุปกรณ์ไม่รองรับ)");
+  } else if (hasCampusConfig) {
+    distance = distanceMeters(location.lat, location.lng, cfg.campusLat, cfg.campusLng);
+    const radius = cfg.campusRadiusM ?? 800;
+    if (distance > radius) {
+      flagReasons.push(`เช็คอินห่างจากวิทยาลัย ${(distance / 1000).toFixed(2)} กม. (เกินรัศมีที่กำหนด ${(radius / 1000).toFixed(1)} กม.)`);
+    }
+  }
+
   const checkinRef = await addDoc(collection(db, "checkins"), {
     uid: auth.currentUser.uid,
     studentId,
@@ -352,6 +369,8 @@ async function writeCheckin(studentRef, studentId, student, photoDataUrl, hash, 
     photo: photoDataUrl,
     code,
     imageHash: hash,
+    location: location ? { lat: location.lat, lng: location.lng, accuracy: location.accuracy ?? null } : null,
+    distanceMeters: distance,
     flagged: flagReasons.length > 0,
     flagReasons,
   });

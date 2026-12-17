@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121708";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121708";
+} from "./db.js?v=2026121709";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121709";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121708";
+} from "./utils.js?v=2026121709";
 
 let currentData = null;
 let currentTab = "overview";
@@ -145,7 +145,14 @@ async function loadData() {
   if (cfgSnap.exists()) {
     cfg = cfgSnap.data();
   } else {
-    cfg = { checkinSalt: randomSalt(), inactivityDays: 3, minAttendancePct: 80 };
+    cfg = {
+      checkinSalt: randomSalt(),
+      inactivityDays: 3,
+      minAttendancePct: 80,
+      campusLat: 14.8803594,
+      campusLng: 103.5034849,
+      campusRadiusM: 800,
+    };
     await setDoc(cfgRef, cfg);
   }
 
@@ -397,7 +404,7 @@ function renderAttendancePanel(panel, data) {
 const photosFilters = { dateStr: todayStr(), classId: "", subjectId: "", start: "", end: "" };
 
 function renderPhotosPanel(panel, data) {
-  const { classes, subjects, students } = data;
+  const { classes, subjects, students, cfg } = data;
   const studentMap = Object.fromEntries(students.map((s) => [s.id, s]));
   const subjectMap = Object.fromEntries(subjects.map((s) => [s.id, s]));
 
@@ -476,12 +483,28 @@ function renderPhotosPanel(panel, data) {
             const photoHtml = c.photo
               ? `<img class="photo-thumb" data-img src="${c.photo}" alt="รูปเช็คอิน">`
               : `<div class="empty-state" style="height:140px;display:flex;align-items:center;justify-content:center;padding:0;">ไม่มีรูป</div>`;
+
+            let locationHtml;
+            if (c.location) {
+              const mapUrl = `https://www.google.com/maps?q=${c.location.lat},${c.location.lng}`;
+              if (c.distanceMeters != null) {
+                const km = (c.distanceMeters / 1000).toFixed(2);
+                const outOfRange = c.distanceMeters > (cfg?.campusRadiusM ?? 800);
+                locationHtml = `<div class="text-sm" style="margin-top:4px;${outOfRange ? "color:var(--bad);font-weight:600;" : "color:var(--text-dim);"}">📍 ห่างจากวิทยาลัย ${km} กม. · <a href="${mapUrl}" target="_blank" rel="noopener">ดูแผนที่</a></div>`;
+              } else {
+                locationHtml = `<div class="text-sm muted" style="margin-top:4px;">📍 <a href="${mapUrl}" target="_blank" rel="noopener">ดูตำแหน่งบนแผนที่</a></div>`;
+              }
+            } else {
+              locationHtml = `<div class="text-sm muted" style="margin-top:4px;">📍 ไม่มีข้อมูลตำแหน่ง</div>`;
+            }
+
             return `<div class="photo-card">
               ${photoHtml}
               <div style="margin-top:8px;">
                 <strong class="text-sm">${escapeHtml(s?.name || "(ไม่พบชื่อ)")}</strong>
                 <div class="text-sm muted">${escapeHtml(subj?.name || "—")} · ${timeStr} น.</div>
                 <div style="margin-top:4px;">${pill}</div>
+                ${locationHtml}
               </div>
             </div>`;
           })
@@ -545,12 +568,15 @@ function renderAlertsPanel(panel, data) {
     ? flags
         .map((f) => {
           const s = studentMap[f.studentId];
+          const mapLink = f.location
+            ? ` · <a href="https://www.google.com/maps?q=${f.location.lat},${f.location.lng}" target="_blank" rel="noopener">ดูตำแหน่งบนแผนที่</a>`
+            : "";
           return `<div class="card-row" style="padding:10px 0;border-bottom:1px solid var(--border);">
         <div class="flex-gap" style="align-items:center;">
           <img class="flag-thumb" data-img src="${f.photo}" alt="รูปเช็คอิน">
           <div>
             <strong>${escapeHtml(s?.name || "(ไม่พบชื่อนักเรียน)")}</strong>
-            <div class="text-sm muted">${f.dateStr} · ${(f.flagReasons || []).map(escapeHtml).join(", ")}</div>
+            <div class="text-sm muted">${f.dateStr} · ${(f.flagReasons || []).map(escapeHtml).join(", ")}${mapLink}</div>
           </div>
         </div>
         <button class="btn btn-sm btn-danger" data-del-flag="${f.id}" data-name="${escapeHtml(s?.name || "")}">ลบ (ยกเลิกเช็คอินนี้)</button>
@@ -1239,6 +1265,16 @@ function renderSettingsPanel(panel, data) {
       </form>
     </div>
     <div class="card">
+      <h2>ตรวจสอบตำแหน่งตอนเช็คชื่อ</h2>
+      <p class="text-sm muted">ตอนนักเรียนเช็คชื่อ ระบบจะขอพิกัด GPS ของเครื่องครั้งเดียว (ไม่เก็บไว้ติดตามต่อ) แล้วเทียบระยะห่างจากพิกัดวิทยาลัยด้านล่าง ถ้าห่างเกินรัศมีที่กำหนด จะตั้งข้อสังเกตให้ไปตรวจในแท็บ "แจ้งเตือน" (ไม่ได้บล็อกทันที เพราะ GPS ในอาคารบางทีคลาดเคลื่อนได้)</p>
+      <form data-form="settings-campus">
+        <label class="field"><span>ละติจูด (lat)</span><input class="input" type="text" name="campusLat" value="${cfg.campusLat ?? ""}" placeholder="เช่น 14.8803594" required></label>
+        <label class="field"><span>ลองจิจูด (lng)</span><input class="input" type="text" name="campusLng" value="${cfg.campusLng ?? ""}" placeholder="เช่น 103.5034849" required></label>
+        <label class="field"><span>รัศมีที่ยอมรับ (เมตร)</span><input class="input" type="number" name="campusRadiusM" value="${cfg.campusRadiusM ?? 800}" min="50" step="50" required></label>
+        <button class="btn btn-primary" type="submit">บันทึกพิกัดวิทยาลัย</button>
+      </form>
+    </div>
+    <div class="card">
       <h2>โค้ดเช็คอินของวันนี้</h2>
       <p class="text-sm muted">โค้ดนี้เปลี่ยนทุกวันอัตโนมัติ ใช้เทียบกับรูปที่นักเรียนส่งมาตอนตรวจสอบในแท็บ "แจ้งเตือน"</p>
       <p style="font-family:var(--font-display);font-size:1.8rem;font-weight:700;" data-slot="today-code">…</p>
@@ -1258,6 +1294,21 @@ function renderSettingsPanel(panel, data) {
       { merge: true }
     );
     toast("บันทึกการตั้งค่าแล้ว");
+    refreshAndRerender("settings");
+  });
+
+  panel.querySelector('[data-form="settings-campus"]').addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const lat = Number(fd.get("campusLat"));
+    const lng = Number(fd.get("campusLng"));
+    const radius = Number(fd.get("campusRadiusM"));
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(radius)) {
+      toast("กรอกพิกัด/รัศมีเป็นตัวเลขให้ครบ");
+      return;
+    }
+    await setDoc(doc(db, "config", "app"), { campusLat: lat, campusLng: lng, campusRadiusM: radius }, { merge: true });
+    toast("บันทึกพิกัดวิทยาลัยแล้ว");
     refreshAndRerender("settings");
   });
 
