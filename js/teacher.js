@@ -1,15 +1,43 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121710";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121710";
+} from "./db.js?v=2026121711";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121711";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121710";
+} from "./utils.js?v=2026121711";
 
 let currentData = null;
 let currentTab = "overview";
+
+/** วิชาที่สรุปไว้จากตารางสอน (ภาคเรียนที่ 2/2569) ให้เพิ่มแบบกดปุ่มเดียวแทนการพิมพ์เอง */
+const PRESET_SUBJECTS = [
+  {
+    name: "ศิลปะการขาย",
+    code: "20202_2005",
+    schedule: [
+      { day: "wed", start: "10:00", end: "12:00" },
+      { day: "wed", start: "13:00", end: "15:00" },
+    ],
+  },
+  {
+    name: "การส่งเสริมการตลาด",
+    code: "20202_2009",
+    schedule: [
+      { day: "tue", start: "10:00", end: "12:00" },
+      { day: "fri", start: "09:00", end: "10:00" },
+    ],
+  },
+  {
+    name: "การจัดซื้อเบื้องต้น",
+    code: "20202_2014",
+    schedule: [
+      { day: "tue", start: "13:00", end: "15:00" },
+      { day: "thu", start: "11:00", end: "13:00" },
+    ],
+  },
+];
 
 /** ------------------------------------------------------------------ login */
 
@@ -753,6 +781,20 @@ function renderClassesPanel(panel, data) {
       <h2>วิชาที่สอน</h2>
       <p class="text-sm muted">ตั้งชื่อวิชา + วัน-เวลาสอน (ใช้คำนวณ % เข้าเรียนที่คาดหวังเฉยๆ) วิชาเดียวสอนได้หลายวัน/หลายคาบ กด "+ เพิ่มคาบ" เพิ่มได้เรื่อยๆ<br>
       ส่วนการ<strong>เปิด/ปิดให้เช็คชื่อจริง</strong> ไปกดที่แท็บ "ภาพรวม" ตอนถึงคาบเรียนจริง นักเรียนจะเช็คชื่อได้เฉพาะตอนที่เปิดอยู่เท่านั้น</p>
+      ${
+        classes.length > 0
+          ? `<div style="background:var(--surface-2);border-radius:10px;padding:12px;margin-bottom:16px;">
+        <strong class="text-sm">เพิ่มอัตโนมัติจากตารางสอนที่เคยส่งมา</strong>
+        <p class="text-sm muted" style="margin:4px 0 10px;">กดทีละปุ่มเพื่อเพิ่มวิชาที่สรุปไว้จากตารางสอนของคุณ (กดซ้ำไม่ซ้ำ ถ้าเพิ่มไปแล้วปุ่มจะปิดเอง)</p>
+        <label class="field"><span>ห้องเรียนที่จะเพิ่มวิชาให้</span>
+          <select class="input" data-slot="preset-class">
+            ${classes.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}
+          </select>
+        </label>
+        <div class="flex-gap" data-slot="preset-buttons"></div>
+      </div>`
+          : ""
+      }
       <form data-form="add-subject">
         <label class="field"><span>ห้องเรียน</span>
           <select class="input" name="classId" ${classes.length ? "required" : "disabled"}>
@@ -900,6 +942,44 @@ function renderClassesPanel(panel, data) {
       refreshAndRerender("classes");
     });
   });
+
+  const presetClassSelect = panel.querySelector('[data-slot="preset-class"]');
+  const presetButtonsEl = panel.querySelector('[data-slot="preset-buttons"]');
+  if (presetClassSelect && presetButtonsEl) {
+    const renderPresetButtons = () => {
+      const classId = presetClassSelect.value;
+      presetButtonsEl.innerHTML = PRESET_SUBJECTS.map((p, i) => {
+        const exists = subjects.some((s) => s.classId === classId && s.name === p.name);
+        return `<button type="button" class="btn btn-sm ${exists ? "btn-ghost" : "btn-primary"}" data-preset-add="${i}" ${exists ? "disabled" : ""}>${exists ? "✓ " : "+ "}${escapeHtml(p.name)}</button>`;
+      }).join("");
+      presetButtonsEl.querySelectorAll("[data-preset-add]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const preset = PRESET_SUBJECTS[Number(btn.dataset.presetAdd)];
+          btn.disabled = true;
+          btn.textContent = "กำลังเพิ่ม…";
+          try {
+            await addDoc(collection(db, "subjects"), {
+              classId: presetClassSelect.value,
+              name: preset.name,
+              code: preset.code,
+              schedule: preset.schedule,
+              isOpen: false,
+              openSessionId: null,
+              createdAt: serverTimestamp(),
+            });
+            toast(`เพิ่มวิชา ${preset.name} แล้ว`);
+            refreshAndRerender("classes");
+          } catch (err) {
+            toast("เพิ่มไม่สำเร็จ: " + err.message);
+            btn.disabled = false;
+            btn.textContent = "+ " + preset.name;
+          }
+        });
+      });
+    };
+    renderPresetButtons();
+    presetClassSelect.addEventListener("change", renderPresetButtons);
+  }
 
   const subjectForm = panel.querySelector('[data-form="add-subject"]');
   const scheduleRowsEl = slot(panel, "schedule-rows");
