@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
   getDocs, serverTimestamp, increment, setDoc,
-} from "./db.js?v=2026121705";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121705";
+} from "./db.js?v=2026121706";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121706";
 import {
-  todayStr, timeHHMM, formatDateTime, withinWindow, dailyCode, resizeImage,
+  todayStr, formatDateTime, dailyCode, resizeImage,
   averageHash, escapeHtml, sha256Hex, nextStreak, withTimeout,
-} from "./utils.js?v=2026121705";
+} from "./utils.js?v=2026121706";
 
 /** ------------------------------------------------------------------ onboarding */
 
@@ -110,6 +110,9 @@ export async function renderStudentHome(studentId) {
   const classSnap = await getDoc(doc(db, "classes", student.classId));
   const className = classSnap.exists() ? classSnap.data().name : "—";
 
+  const subjectsSnap = await getDocs(query(collection(db, "subjects"), where("classId", "==", student.classId)));
+  const classSubjects = subjectsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
   const wrap = document.createElement("div");
   wrap.appendChild(renderTopbar());
 
@@ -120,7 +123,7 @@ export async function renderStudentHome(studentId) {
   slot(node, "points").textContent = student.totalPoints ?? 0;
   slot(node, "streak").textContent = (student.streak ?? 0) + "🔥";
 
-  await renderCheckinCard(slot(node, "checkin-card"), studentRef, student, studentId);
+  await renderCheckinCard(slot(node, "checkin-card"), studentRef, student, studentId, classSubjects);
   await renderMissionList(slot(node, "missions"), student, studentId, studentRef);
 
   wrap.appendChild(node);
@@ -129,10 +132,8 @@ export async function renderStudentHome(studentId) {
 
 /** ------------------------------------------------------------------ check-in card */
 
-const MAX_SESSIONS_PER_DAY = 2;
-
-/** ดึงรายการเช็คอินทั้งหมดของวันนี้ (อาจมีได้สูงสุด 2 ครั้ง สำหรับวิชาที่เรียน 2 คาบ/วัน) */
-async function getTodaySessions(studentId) {
+/** ดึงรายการเช็คอินทั้งหมดของวันนี้ของนักเรียนคนนี้ (ทุกวิชา) */
+async function getTodayCheckins(studentId) {
   const today = todayStr();
   const q = query(
     collection(db, "checkins"),
@@ -141,51 +142,55 @@ async function getTodaySessions(studentId) {
     where("dateStr", "==", today)
   );
   const snap = await getDocs(q);
-  return snap.docs.map((d) => d.data()).sort((a, b) => (a.sessionNo || 1) - (b.sessionNo || 1));
+  return snap.docs.map((d) => d.data());
 }
 
-async function renderCheckinCard(container, studentRef, student, studentId) {
-  const sessions = await getTodaySessions(studentId);
+async function renderCheckinCard(container, studentRef, student, studentId, classSubjects) {
+  const openSubjects = classSubjects.filter((s) => s.isOpen && s.openSessionId);
+  const todayCheckins = await getTodayCheckins(studentId);
   container.innerHTML = "";
 
-  for (const c of sessions) {
-    const tpl = document.getElementById("tpl-checkin-done");
-    const node = tpl.content.cloneNode(true);
-    const thumbEl = slot(node, "thumb");
-    if (c.photo) thumbEl.src = c.photo;
-    else thumbEl.style.display = "none";
-    slot(node, "title").textContent =
-      sessions.length > 1 ? `เช็คชื่อแล้ว (คาบที่ ${c.sessionNo || 1})` : "เช็คชื่อวันนี้แล้ว";
-    slot(node, "time").textContent = c.timestamp ? formatDateTime(c.timestamp) : "วันนี้";
-    const statusEl = slot(node, "status");
-    if (c.manualByTeacher) {
-      statusEl.textContent = "✅ ครูเช็คให้";
-      statusEl.className = "pill pill-neutral";
-    } else {
-      statusEl.textContent = c.flagged ? "⚠️ รอตรวจสอบ" : "✅ สำเร็จ";
-      statusEl.className = "pill " + (c.flagged ? "pill-warn" : "pill-good");
-    }
-    container.appendChild(node);
+  if (openSubjects.length === 0) {
+    container.innerHTML = `<div class="card-row"><span class="muted text-sm">ยังไม่มีวิชาเปิดให้เช็คชื่อตอนนี้ รอครูเปิดระบบ</span></div>`;
+    return;
   }
 
-  if (sessions.length < MAX_SESSIONS_PER_DAY) {
+  for (const subj of openSubjects) {
+    const c = todayCheckins.find((x) => x.sessionId === subj.openSessionId);
+    if (c) {
+      const tpl = document.getElementById("tpl-checkin-done");
+      const node = tpl.content.cloneNode(true);
+      const thumbEl = slot(node, "thumb");
+      if (c.photo) thumbEl.src = c.photo;
+      else thumbEl.style.display = "none";
+      slot(node, "title").textContent = `เช็คชื่อแล้ว: ${subj.name}`;
+      slot(node, "time").textContent = c.timestamp ? formatDateTime(c.timestamp) : "วันนี้";
+      const statusEl = slot(node, "status");
+      if (c.manualByTeacher) {
+        statusEl.textContent = "✅ ครูเช็คให้";
+        statusEl.className = "pill pill-neutral";
+      } else {
+        statusEl.textContent = c.flagged ? "⚠️ รอตรวจสอบ" : "✅ สำเร็จ";
+        statusEl.className = "pill " + (c.flagged ? "pill-warn" : "pill-good");
+      }
+      container.appendChild(node);
+      continue;
+    }
+
     const tpl = document.getElementById("tpl-checkin-todo");
     const node = tpl.content.cloneNode(true);
-    if (sessions.length > 0) {
-      const nextSessionNo = sessions.length + 1;
-      slot(node, "title").textContent = `เช็คชื่อคาบที่ ${nextSessionNo}`;
-      slot(node, "sub").textContent = "บางวิชาเรียน 2 คาบ/วัน ถ่ายรูปยืนยันตัวตนอีกครั้งพร้อมโค้ดประจำวัน";
-      slot(node, "btn").textContent = `📸 เช็คชื่อคาบที่ ${nextSessionNo}`;
-    }
+    slot(node, "title").textContent = `เช็คชื่อ: ${subj.name}`;
+    slot(node, "sub").textContent = "ถ่ายรูปยืนยันตัวตน พร้อมโค้ดประจำวัน";
+    slot(node, "btn").textContent = "📸 เช็คชื่อ";
     node.querySelector('[data-action="open-checkin"]').addEventListener("click", () => {
-      openCheckinFlow(studentRef, student, studentId);
+      openCheckinFlow(studentRef, student, studentId, subj);
     });
     container.appendChild(node);
   }
 }
 
-async function openCheckinFlow(studentRef, student, studentId) {
-  let cfg = { checkinSalt: "classroom-quest-default", checkinStart: null, checkinEnd: null };
+async function openCheckinFlow(studentRef, student, studentId, subject) {
+  let cfg = { checkinSalt: "classroom-quest-default" };
   try {
     const cfgSnap = await getDoc(doc(db, "config", "app"));
     if (cfgSnap.exists()) cfg = { ...cfg, ...cfgSnap.data() };
@@ -193,10 +198,10 @@ async function openCheckinFlow(studentRef, student, studentId) {
     /* ignore, use defaults */
   }
   const code = await dailyCode(todayStr(), cfg.checkinSalt);
-  openCameraModal(code, cfg, studentRef, student, studentId);
+  openCameraModal(code, cfg, studentRef, student, studentId, subject);
 }
 
-function openCameraModal(code, cfg, studentRef, student, studentId) {
+function openCameraModal(code, cfg, studentRef, student, studentId, subject) {
   const backdrop = openModal("tpl-checkin-modal");
   const modal = backdrop.querySelector(".modal");
   slot(modal, "code").textContent = code;
@@ -223,7 +228,7 @@ function openCameraModal(code, cfg, studentRef, student, studentId) {
     const { dataUrl, hash } = await captureFromFile(file, code);
     stopStream(stream);
     closeModal(backdrop);
-    openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId);
+    openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId, subject);
   });
 
   modal.querySelector('[data-action="capture"]').addEventListener("click", async () => {
@@ -234,7 +239,7 @@ function openCameraModal(code, cfg, studentRef, student, studentId) {
     const { dataUrl, hash } = await captureFromVideo(video, code);
     stopStream(stream);
     closeModal(backdrop);
-    openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId);
+    openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId, subject);
   });
 
   modal.querySelector('[data-action="close-modal"]').addEventListener("click", () => stopStream(stream));
@@ -244,14 +249,14 @@ function stopStream(stream) {
   stream?.getTracks().forEach((t) => t.stop());
 }
 
-function openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId) {
+function openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId, subject) {
   const backdrop = openModal("tpl-checkin-preview");
   const modal = backdrop.querySelector(".modal");
   slot(modal, "preview").src = dataUrl;
 
   modal.querySelector('[data-action="retake"]').addEventListener("click", () => {
     closeModal(backdrop);
-    openCameraModal(code, cfg, studentRef, student, studentId);
+    openCameraModal(code, cfg, studentRef, student, studentId, subject);
   });
 
   modal.querySelector('[data-action="confirm-checkin"]').addEventListener("click", async (e) => {
@@ -259,19 +264,18 @@ function openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId) {
     btn.disabled = true;
     btn.textContent = "กำลังบันทึก…";
     try {
-      const { flagged, newStreak, sessionNo, isFirstSessionToday } = await withTimeout(
-        writeCheckin(studentRef, studentId, student, dataUrl, hash, code, cfg),
+      const { flagged, newStreak, isFirstCheckinToday } = await withTimeout(
+        writeCheckin(studentRef, studentId, student, dataUrl, hash, code, subject),
         30000,
         "เครือข่ายช้าเกินไป (อัปโหลดรูปใช้เวลานาน) กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง"
       );
       closeModal(backdrop);
-      const sessionLabel = sessionNo > 1 ? `คาบที่ ${sessionNo} ` : "";
       toast(
         flagged
-          ? `บันทึกแล้ว แต่ระบบตั้งข้อสังเกตไว้ให้ครูตรวจสอบ (${sessionLabel}🔥 ${newStreak} วัน)`
-          : isFirstSessionToday
-            ? `เช็คชื่อสำเร็จ! 🔥 ต่อเนื่อง ${newStreak} วัน · +5 คะแนน`
-            : `เช็คชื่อ${sessionLabel}สำเร็จ! +5 คะแนน`
+          ? `บันทึกแล้ว แต่ระบบตั้งข้อสังเกตไว้ให้ครูตรวจสอบ (🔥 ${newStreak} วัน)`
+          : isFirstCheckinToday
+            ? `เช็คชื่อ ${subject.name} สำเร็จ! 🔥 ต่อเนื่อง ${newStreak} วัน · +5 คะแนน`
+            : `เช็คชื่อ ${subject.name} สำเร็จ! +5 คะแนน`
       );
       goto("");
     } catch (err) {
@@ -282,7 +286,7 @@ function openPreview(dataUrl, hash, code, cfg, studentRef, student, studentId) {
   });
 }
 
-/** วาดเฟรมปัจจุบันจากวิดีโอ (ย่อขนาด + กลับด้านแบบกระจก) ลง canvas, คืนแฮชของภาพก่อนประทับโค้ด แล้วค่อยประทับโค้ด */
+/** วาดเฟรมปัจจุบันจากวิดีโอ (ย่อขนาด) ลง canvas ตรงตามที่เห็นในพรีวิว (ไม่กลับด้าน) คืนแฮชของภาพก่อนประทับโค้ด แล้วค่อยประทับโค้ด */
 async function captureFromVideo(video, code) {
   const targetW = 480;
   const scale = targetW / video.videoWidth;
@@ -290,10 +294,7 @@ async function captureFromVideo(video, code) {
   canvas.width = targetW;
   canvas.height = Math.round(video.videoHeight * scale);
   const ctx = canvas.getContext("2d");
-  ctx.translate(canvas.width, 0);
-  ctx.scale(-1, 1);
   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
   const hash = averageHash(canvas);
   burnCode(ctx, canvas, code);
   return { dataUrl: canvas.toDataURL("image/jpeg", 0.6), hash };
@@ -323,17 +324,16 @@ function burnCode(ctx, canvas, code) {
   ctx.fillText(code, canvas.width / 2, 10 + barH / 2);
 }
 
-async function writeCheckin(studentRef, studentId, student, photoDataUrl, hash, code, cfg) {
+async function writeCheckin(studentRef, studentId, student, photoDataUrl, hash, code, subject) {
   const dateStr = todayStr();
   const classId = student.classId;
   const flagReasons = [];
 
-  const sessionsSoFar = (await getTodaySessions(studentId)).length;
-  if (sessionsSoFar >= MAX_SESSIONS_PER_DAY) {
-    throw new Error(`เช็คชื่อครบ ${MAX_SESSIONS_PER_DAY} คาบของวันนี้แล้ว`);
+  const todaySoFar = await getTodayCheckins(studentId);
+  if (todaySoFar.some((c) => c.sessionId === subject.openSessionId)) {
+    throw new Error(`เช็คชื่อวิชา ${subject.name} รอบนี้ไปแล้ว`);
   }
-  const sessionNo = sessionsSoFar + 1;
-  const isFirstSessionToday = sessionsSoFar === 0;
+  const isFirstCheckinToday = todaySoFar.length === 0;
 
   const hashRef = doc(db, "checkinHashes", hash);
   const hashSnap = await getDoc(hashRef);
@@ -345,8 +345,9 @@ async function writeCheckin(studentRef, studentId, student, photoDataUrl, hash, 
     uid: auth.currentUser.uid,
     studentId,
     classId,
+    subjectId: subject.id,
+    sessionId: subject.openSessionId,
     dateStr,
-    sessionNo,
     timestamp: serverTimestamp(),
     photo: photoDataUrl,
     code,
@@ -363,34 +364,21 @@ async function writeCheckin(studentRef, studentId, student, photoDataUrl, hash, 
     }
   }
 
-  let withinTime = true;
-  try {
-    const resolved = await getDoc(checkinRef);
-    const ts = resolved.data()?.timestamp;
-    if (ts && cfg.checkinStart && cfg.checkinEnd) {
-      const hhmm = timeHHMM(ts);
-      withinTime = withinWindow(hhmm, cfg.checkinStart, cfg.checkinEnd);
-      if (!withinTime) flagReasons.push(`เช็คอินนอกช่วงเวลาที่กำหนด (${cfg.checkinStart}-${cfg.checkinEnd})`);
-    }
-  } catch {
-    /* ignore */
-  }
-
   if (flagReasons.length > 0) {
     await updateDoc(checkinRef, { flagged: true, flagReasons });
   }
 
-  const newStreak = isFirstSessionToday
+  const newStreak = isFirstCheckinToday
     ? nextStreak(student.lastCheckinDate, student.streak, dateStr)
     : student.streak || 0;
   const updates = { totalPoints: increment(5), lastActiveAt: serverTimestamp() };
-  if (isFirstSessionToday) {
+  if (isFirstCheckinToday) {
     updates.lastCheckinDate = dateStr;
     updates.streak = newStreak;
   }
   await updateDoc(studentRef, updates);
 
-  return { flagged: flagReasons.length > 0, newStreak, sessionNo, isFirstSessionToday };
+  return { flagged: flagReasons.length > 0, newStreak, isFirstCheckinToday };
 }
 
 /** ------------------------------------------------------------------ mission list */

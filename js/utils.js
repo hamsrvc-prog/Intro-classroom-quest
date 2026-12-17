@@ -29,6 +29,28 @@ export function withinWindow(hhmm, start, end) {
   return hhmm >= start && hhmm <= end;
 }
 
+const DAY_SHORT_TO_KEY = { Sun: "sun", Mon: "mon", Tue: "tue", Wed: "wed", Thu: "thu", Fri: "fri", Sat: "sat" };
+export const DAY_LABELS_TH = { mon: "จันทร์", tue: "อังคาร", wed: "พุธ", thu: "พฤหัสบดี", fri: "ศุกร์", sat: "เสาร์", sun: "อาทิตย์" };
+export const DAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/** วันในสัปดาห์ปัจจุบันตามเวลาไทย เป็นคีย์ภาษาอังกฤษสั้นๆ เช่น "mon" (ใช้จับคู่กับตารางสอนของวิชา) */
+export function dayKey(date = new Date()) {
+  const short = date.toLocaleDateString("en-US", { timeZone: TZ, weekday: "short" });
+  return DAY_SHORT_TO_KEY[short] || "mon";
+}
+
+/** วิชาที่มีคาบเรียน "วันนี้" ทั้งหมด (ไม่ว่าจะถึงเวลาหรือยัง) พร้อมคาบของวันนี้โดยเฉพาะ เรียงตามเวลาเริ่ม */
+export function subjectsToday(subjects, date = new Date()) {
+  const dk = dayKey(date);
+  return subjects
+    .map((subj) => {
+      const todaySlots = (subj.schedule || []).filter((slot) => slot.day === dk).sort((a, b) => a.start.localeCompare(b.start));
+      return todaySlots.length ? { ...subj, todaySlots } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.todaySlots[0].start.localeCompare(b.todaySlots[0].start));
+}
+
 /**
  * โค้ดประจำวัน: สุ่มแบบ deterministic จากวันที่ + salt ของโรงเรียน
  * ไม่ต้องมีเซิร์ฟเวอร์ คำนวณฝั่ง client ได้ แต่ยังเดาโค้ดวันถัดไปไม่ได้ถ้าไม่รู้ salt

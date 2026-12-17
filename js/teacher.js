@@ -1,13 +1,15 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121705";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121705";
-import { todayStr, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml } from "./utils.js?v=2026121705";
+} from "./db.js?v=2026121706";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121706";
+import {
+  todayStr, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
+  DAY_LABELS_TH, DAY_ORDER, uuid,
+} from "./utils.js?v=2026121706";
 
 let currentData = null;
 let currentTab = "overview";
-const MAX_SESSIONS_PER_DAY = 2;
 
 /** ------------------------------------------------------------------ login */
 
@@ -97,14 +99,16 @@ async function refreshAndRerender(tabName) {
 }
 
 async function loadData() {
-  const [classesSnap, studentsSnap, missionsSnap] = await Promise.all([
+  const [classesSnap, studentsSnap, missionsSnap, subjectsSnap] = await Promise.all([
     getDocs(collection(db, "classes")),
     getDocs(collection(db, "students")),
     getDocs(collection(db, "missions")),
+    getDocs(collection(db, "subjects")),
   ]);
   const classes = classesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const students = studentsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const missions = missionsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const subjects = subjectsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
   const authSnap = await getDocs(collection(db, "studentAuth"));
   const authMap = {};
@@ -119,7 +123,6 @@ async function loadData() {
     const data = { id: d.id, ...d.data() };
     (todayCheckins[data.studentId] ??= []).push(data);
   });
-  Object.values(todayCheckins).forEach((list) => list.sort((a, b) => (a.sessionNo || 1) - (b.sessionNo || 1)));
 
   const flagsSnap = await getDocs(query(collection(db, "checkins"), where("flagged", "==", true)));
   const flags = flagsSnap.docs
@@ -128,10 +131,11 @@ async function loadData() {
     .slice(0, 60);
 
   const allCheckinsSnap = await getDocs(collection(db, "checkins"));
-  const attendanceCounts = {};
+  const attendanceCounts = {}; // key: `${studentId}__${subjectId || "none"}`
   allCheckinsSnap.forEach((d) => {
-    const sid = d.data().studentId;
-    attendanceCounts[sid] = (attendanceCounts[sid] || 0) + 1;
+    const c = d.data();
+    const key = `${c.studentId}__${c.subjectId || "none"}`;
+    attendanceCounts[key] = (attendanceCounts[key] || 0) + 1;
   });
 
   const cfgRef = doc(db, "config", "app");
@@ -140,11 +144,11 @@ async function loadData() {
   if (cfgSnap.exists()) {
     cfg = cfgSnap.data();
   } else {
-    cfg = { checkinSalt: randomSalt(), checkinStart: null, checkinEnd: null, inactivityDays: 3, minAttendancePct: 80 };
+    cfg = { checkinSalt: randomSalt(), inactivityDays: 3, minAttendancePct: 80 };
     await setDoc(cfgRef, cfg);
   }
 
-  return { classes, students, missions, flags, todayCheckins, attendanceCounts, cfg, authMap };
+  return { classes, students, missions, subjects, flags, todayCheckins, attendanceCounts, cfg, authMap };
 }
 
 function relativeTime(ms) {
@@ -161,7 +165,7 @@ function relativeTime(ms) {
 /** ------------------------------------------------------------------ overview */
 
 function renderOverviewPanel(panel, data) {
-  const { classes, students, todayCheckins } = data;
+  const { classes, students, todayCheckins, subjects } = data;
 
   if (classes.length === 0) {
     panel.innerHTML = `<div class="empty-state">ยังไม่มีห้องเรียน ไปที่แท็บ "ห้องเรียน" เพื่อสร้างห้องแรก</div>`;
@@ -170,26 +174,54 @@ function renderOverviewPanel(panel, data) {
 
   panel.innerHTML = classes
     .map((cls) => {
+      const classSubjects = subjects.filter((s) => s.classId === cls.id);
       const list = students.filter((s) => s.classId === cls.id);
+
+      // คอลัมน์เช็คอินวันนี้โชว์เฉพาะวิชาที่เปิดอยู่ หรือมีคนเช็คชื่อไปแล้ววันนี้ (กันตารางรกถ้ามีวิชาเก่าที่ไม่ได้ใช้วันนี้)
+      const referencedSubjectIds = new Set();
+      list.forEach((s) => (todayCheckins[s.id] || []).forEach((c) => c.subjectId && referencedSubjectIds.add(c.subjectId)));
+      const activeSubjects = classSubjects.filter((s) => s.isOpen || referencedSubjectIds.has(s.id));
+
+      const subjectBar =
+        classSubjects.length === 0
+          ? `<p class="text-sm muted">ยังไม่มีวิชา ไปที่แท็บ "ห้องเรียน" เพื่อเพิ่มวิชาที่สอนก่อน</p>`
+          : `<div class="flex-gap" style="flex-wrap:wrap;margin-bottom:10px;">${classSubjects
+              .map((subj) => {
+                const statusPill = subj.isOpen
+                  ? '<span class="pill pill-good">🟢 เปิดอยู่</span>'
+                  : '<span class="pill pill-neutral">ปิดอยู่</span>';
+                const toggleBtn = subj.isOpen
+                  ? `<button class="btn btn-sm btn-danger" data-toggle-subject="${subj.id}" data-open="false">ปิด</button>`
+                  : `<button class="btn btn-sm btn-primary" data-toggle-subject="${subj.id}" data-open="true">เปิดเช็คชื่อ</button>`;
+                return `<div class="card-row" style="gap:8px;align-items:center;border:1px solid var(--border);border-radius:10px;padding:6px 10px;">
+                  <span class="text-sm" style="font-weight:600;">${escapeHtml(subj.name)}</span>
+                  ${statusPill}
+                  ${toggleBtn}
+                </div>`;
+              })
+              .join("")}</div>`;
+
       const rows = list
         .map((s) => {
           const sessions = todayCheckins[s.id] || [];
-          let statusPill;
-          if (sessions.length === 0) {
-            statusPill = `<span class="pill pill-bad">ยังไม่เช็คอิน</span>`;
-          } else if (sessions.some((c) => c.flagged)) {
-            statusPill = `<span class="pill pill-warn">⚠️ น่าสงสัย</span>`;
-          } else if (sessions.every((c) => c.manualByTeacher)) {
-            statusPill = `<span class="pill pill-neutral">✅ ครูเช็คแทน</span>`;
+          let cellsHtml;
+          if (activeSubjects.length === 0) {
+            cellsHtml = `<span class="muted text-sm">วันนี้ยังไม่มีวิชาเปิดเช็คชื่อ</span>`;
           } else {
-            statusPill = `<span class="pill pill-good">✅ สำเร็จ</span>`;
-          }
-          if (sessions.length > 1) {
-            statusPill += ` <span class="text-sm muted">(${sessions.length} ครั้งวันนี้)</span>`;
-          }
-          if (sessions.length < MAX_SESSIONS_PER_DAY) {
-            const label = sessions.length > 0 ? `เช็คชื่อแทน (คาบที่ ${sessions.length + 1})` : "เช็คชื่อแทน";
-            statusPill += ` <button class="btn btn-sm" data-manual-checkin="${s.id}" data-name="${escapeHtml(s.name)}">${label}</button>`;
+            cellsHtml = activeSubjects
+              .map((subj) => {
+                const c = sessions.find((x) => x.subjectId === subj.id);
+                let pill;
+                if (!c) pill = `<span class="pill pill-bad">ยังไม่เช็คอิน</span>`;
+                else if (c.flagged) pill = `<span class="pill pill-warn">⚠️ น่าสงสัย</span>`;
+                else if (c.manualByTeacher) pill = `<span class="pill pill-neutral">✅ ครูเช็คให้</span>`;
+                else pill = `<span class="pill pill-good">✅ สำเร็จ</span>`;
+                const manualBtn = !c
+                  ? `<button class="btn btn-sm" data-manual-checkin="${s.id}" data-subject-id="${subj.id}" data-name="${escapeHtml(s.name)}" data-subject-name="${escapeHtml(subj.name)}">เช็คแทน</button>`
+                  : "";
+                return `<div class="card-row" style="padding:3px 0;gap:6px;"><span class="text-sm">${escapeHtml(subj.name)}</span><span class="flex-gap" style="align-items:center;">${pill} ${manualBtn}</span></div>`;
+              })
+              .join("");
           }
 
           const lastMs = s.lastActiveAt?.seconds ? s.lastActiveAt.seconds * 1000 : null;
@@ -199,14 +231,15 @@ function renderOverviewPanel(panel, data) {
             <td>${s.totalPoints ?? 0}</td>
             <td>${s.streak ?? 0}🔥</td>
             <td>${lastMs ? relativeTime(lastMs) : "—"}</td>
-            <td>${statusPill}</td>
+            <td>${cellsHtml}</td>
           </tr>`;
         })
         .join("");
 
       return `<div class="card">
-        <h2>${escapeHtml(cls.name)}${cls.subject ? " · " + escapeHtml(cls.subject) : ""}</h2>
+        <h2>${escapeHtml(cls.name)}</h2>
         <p class="text-sm muted">${list.length} คน</p>
+        ${subjectBar}
         <div class="table-wrap"><table class="data">
           <thead><tr><th>ชื่อ</th><th>คะแนน</th><th>ต่อเนื่อง</th><th>ใช้งานล่าสุด</th><th>เช็คอินวันนี้</th></tr></thead>
           <tbody>${rows || '<tr><td colspan="5" class="muted">ยังไม่มีนักเรียนในห้องนี้</td></tr>'}</tbody>
@@ -215,15 +248,33 @@ function renderOverviewPanel(panel, data) {
     })
     .join("");
 
+  panel.querySelectorAll("[data-toggle-subject]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const subjectId = btn.dataset.toggleSubject;
+      const open = btn.dataset.open === "true";
+      btn.disabled = true;
+      try {
+        await toggleSubjectOpen(subjectId, open);
+        toast(open ? "เปิดเช็คชื่อแล้ว นักเรียนจะเห็นปุ่มเช็คชื่อวิชานี้ทันที" : "ปิดเช็คชื่อแล้ว");
+        refreshAndRerender("overview");
+      } catch (err) {
+        toast("ทำรายการไม่สำเร็จ: " + err.message);
+        btn.disabled = false;
+      }
+    });
+  });
+
   panel.querySelectorAll("[data-manual-checkin]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const studentId = btn.dataset.manualCheckin;
+      const subjectId = btn.dataset.subjectId;
       const name = btn.dataset.name;
-      if (!confirm(`เช็คชื่อแทน "${name}" สำหรับวันนี้? ใช้เมื่อนักเรียนไม่มีมือถือ/เครื่องมีปัญหาเท่านั้น`)) return;
+      const subjectName = btn.dataset.subjectName;
+      if (!confirm(`เช็คชื่อแทน "${name}" วิชา "${subjectName}" สำหรับวันนี้? ใช้เมื่อนักเรียนไม่มีมือถือ/เครื่องมีปัญหาเท่านั้น`)) return;
       btn.disabled = true;
       try {
-        await manualCheckin(studentId, students.find((s) => s.id === studentId));
-        toast(`เช็คชื่อแทน ${name} แล้ว`);
+        await manualCheckin(studentId, students.find((s) => s.id === studentId), subjectId);
+        toast(`เช็คชื่อแทน ${name} (${subjectName}) แล้ว`);
         refreshAndRerender("overview");
       } catch (err) {
         toast("เช็คชื่อแทนไม่สำเร็จ: " + err.message);
@@ -233,25 +284,38 @@ function renderOverviewPanel(panel, data) {
   });
 }
 
+/** เปิด/ปิดการเช็คชื่อของวิชา เปิดทีไรสุ่ม openSessionId ใหม่ทุกครั้ง เพื่อแยกแต่ละคาบที่เปิดออกจากกัน (วิชาเดียวเปิด 2 รอบ/วันก็นับคนละรอบ) */
+async function toggleSubjectOpen(subjectId, open) {
+  if (open) {
+    await updateDoc(doc(db, "subjects", subjectId), { isOpen: true, openSessionId: uuid(), openedAt: serverTimestamp() });
+  } else {
+    await updateDoc(doc(db, "subjects", subjectId), { isOpen: false });
+  }
+}
+
 /**
- * เช็คชื่อแทนนักเรียน 1 คนสำหรับ "วันที่" ที่ระบุ (ใช้ได้ทั้งวันนี้ และย้อนหลังตอนนำเข้าจากใบกระดาษ)
+ * เช็คชื่อแทนนักเรียน 1 คน วิชาเดียว สำหรับ "วันที่" ที่ระบุ (ใช้ได้ทั้งวันนี้ และย้อนหลังตอนนำเข้าจากใบกระดาษ)
+ * เช็คได้ครั้งเดียวต่อวิชาต่อวัน (ไม่ใช่นับจำนวนครั้งแบบเดิม) สตรีคนับจาก "เช็คชื่อครั้งแรกของวันนั้น" ไม่ว่าวิชาไหน
  * ไม่แตะ lastActiveAt เพราะเป็นครูที่กดแทน ไม่ใช่เด็กเข้าแอปเอง
  * (ไม่งั้นจะไปบดบังการแจ้งเตือน "ไม่ใช้งาน" ที่ควรสะท้อนพฤติกรรมจริงของเด็ก)
  */
-async function manualCheckinForDate(studentId, student, dateStr) {
+async function manualCheckinForDate(studentId, student, dateStr, subjectId) {
+  // การเช็คแทนของครูใช้ sessionId แบบตายตัวต่อวิชา+วัน (ไม่ผูกกับ openSessionId จริง) เพื่อให้เช็คซ้ำวิชาเดียวกันวันเดียวกันไม่ได้
+  const sessionId = `manual:${subjectId}:${dateStr}`;
   const q = query(collection(db, "checkins"), where("studentId", "==", studentId), where("dateStr", "==", dateStr));
   const snap = await getDocs(q);
-  if (snap.size >= MAX_SESSIONS_PER_DAY) {
+  if (snap.docs.some((d) => d.data().subjectId === subjectId)) {
     return { skipped: true };
   }
-  const sessionNo = snap.size + 1;
+  const isFirstOfDay = snap.empty;
   const authData = currentData?.authMap?.[studentId];
   await addDoc(collection(db, "checkins"), {
     uid: authData?.claimedUid || auth.currentUser.uid,
     studentId,
     classId: student.classId,
+    subjectId,
+    sessionId,
     dateStr,
-    sessionNo,
     timestamp: serverTimestamp(),
     photo: null,
     code: null,
@@ -265,7 +329,7 @@ async function manualCheckinForDate(studentId, student, dateStr) {
   // อัปเดตสตรีค/วันที่เช็คชื่อล่าสุดเฉพาะตอนวันที่นี้ไม่เก่ากว่าที่บันทึกไว้แล้ว
   // กันไม่ให้การนำเข้าย้อนหลัง (ถ้าทำไม่เรียงวัน) ไปทำให้สตรีคปัจจุบันของเด็กผิดเพี้ยน
   const isNewestSoFar = !student.lastCheckinDate || dateStr >= student.lastCheckinDate;
-  if (sessionNo === 1 && isNewestSoFar) {
+  if (isFirstOfDay && isNewestSoFar) {
     updates.lastCheckinDate = dateStr;
     updates.streak = nextStreak(student.lastCheckinDate, student.streak, dateStr);
   }
@@ -273,33 +337,34 @@ async function manualCheckinForDate(studentId, student, dateStr) {
   return { skipped: false };
 }
 
-async function manualCheckin(studentId, student) {
-  const result = await manualCheckinForDate(studentId, student, todayStr());
+async function manualCheckin(studentId, student, subjectId) {
+  const result = await manualCheckinForDate(studentId, student, todayStr(), subjectId);
   if (result.skipped) {
-    throw new Error(`เช็คชื่อครบ ${MAX_SESSIONS_PER_DAY} คาบของวันนี้แล้ว`);
+    throw new Error("เช็คชื่อวิชานี้ของวันนี้ไปแล้ว");
   }
 }
 
 /** ------------------------------------------------------------------ attendance */
 
 function renderAttendancePanel(panel, data) {
-  const { classes, students, attendanceCounts, cfg } = data;
+  const { classes, students, subjects, attendanceCounts, cfg } = data;
   const minPct = cfg.minAttendancePct ?? 80;
 
-  if (classes.length === 0) {
-    panel.innerHTML = `<div class="empty-state">ยังไม่มีห้องเรียน ไปที่แท็บ "ห้องเรียน" เพื่อสร้างห้องแรก</div>`;
+  if (subjects.length === 0) {
+    panel.innerHTML = `<div class="empty-state">ยังไม่มีวิชา ไปที่แท็บ "ห้องเรียน" เพื่อเพิ่มวิชาที่สอนก่อน (ต้องมีตารางสอนถึงจะคำนวณ % เข้าเรียนได้)</div>`;
     return;
   }
 
-  panel.innerHTML = classes
-    .map((cls) => {
-      const termWeeks = cls.termWeeks ?? 18;
-      const sessionsPerWeek = cls.sessionsPerWeek ?? 2;
+  panel.innerHTML = subjects
+    .map((subj) => {
+      const cls = classes.find((c) => c.id === subj.classId);
+      const termWeeks = cls?.termWeeks ?? 18;
+      const sessionsPerWeek = (subj.schedule || []).length;
       const expected = termWeeks * sessionsPerWeek;
-      const list = students.filter((s) => s.classId === cls.id);
+      const list = students.filter((s) => s.classId === subj.classId);
       const rows = list
         .map((s) => {
-          const actual = attendanceCounts[s.id] || 0;
+          const actual = attendanceCounts[`${s.id}__${subj.id}`] || 0;
           const pct = expected > 0 ? Math.round((actual / expected) * 100) : 0;
           const below = pct < minPct;
           return `<tr>
@@ -314,7 +379,7 @@ function renderAttendancePanel(panel, data) {
         .join("");
 
       return `<div class="card">
-        <h2>${escapeHtml(cls.name)}${cls.subject ? " · " + escapeHtml(cls.subject) : ""}</h2>
+        <h2>${escapeHtml(subj.name)} <span class="text-sm muted">· ${escapeHtml(cls?.name || "—")}</span></h2>
         <p class="text-sm muted">เทอมนี้ ${termWeeks} สัปดาห์ × ${sessionsPerWeek} ครั้ง/สัปดาห์ = คาดหวัง ${expected} ครั้ง · เกณฑ์ขั้นต่ำ ${minPct}%</p>
         <div class="table-wrap"><table class="data">
           <thead><tr><th>ชื่อ</th><th>เช็คชื่อแล้ว / คาดหวัง</th><th>% เข้าเรียน</th></tr></thead>
@@ -408,38 +473,74 @@ function renderAlertsPanel(panel, data) {
 /** ------------------------------------------------------------------ classes */
 
 function renderClassesPanel(panel, data) {
-  const { classes, students } = data;
+  const { classes, students, subjects } = data;
+  const dayOptions = DAY_ORDER.map((d) => `<option value="${d}">${DAY_LABELS_TH[d]}</option>`).join("");
   panel.innerHTML = `
     <div class="card">
       <h2>เพิ่มห้องเรียน</h2>
       <form data-form="add-class">
         <label class="field"><span>ชื่อห้อง</span><input class="input" name="name" required placeholder="เช่น ม.1/1"></label>
-        <label class="field"><span>วิชา (ถ้ามี)</span><input class="input" name="subject" placeholder="เช่น วิทยาศาสตร์"></label>
         <label class="field"><span>จำนวนสัปดาห์ในเทอม</span><input class="input" type="number" name="termWeeks" min="1" value="18" placeholder="ปวช=18, ปวส=15" required></label>
-        <label class="field"><span>เช็คชื่อกี่ครั้ง/สัปดาห์</span><input class="input" type="number" name="sessionsPerWeek" min="1" max="2" value="2" required></label>
         <button class="btn btn-primary" type="submit">เพิ่มห้อง</button>
       </form>
     </div>
     <div class="card">
       <h2>ห้องเรียนทั้งหมด</h2>
-      <p class="text-sm muted">กำหนดจำนวนสัปดาห์/เทอม และจำนวนครั้งเช็คชื่อต่อสัปดาห์ของแต่ละห้อง เพื่อคำนวณ % การเข้าเรียนในแท็บ "สรุปการเช็คชื่อ"</p>
+      <p class="text-sm muted">ห้องเรียน = กลุ่มนักเรียน 1 กลุ่ม (รายชื่อเดียวกัน) ส่วนวิชาที่สอนให้ห้องนี้ ไปตั้งที่การ์ด "วิชาที่สอน" ด้านล่าง</p>
       <div class="table-wrap"><table class="data">
-        <thead><tr><th>ชื่อห้อง</th><th>วิชา</th><th>จำนวนนักเรียน</th><th>สัปดาห์/เทอม</th><th>ครั้ง/สัปดาห์</th><th></th></tr></thead>
+        <thead><tr><th>ชื่อห้อง</th><th>จำนวนนักเรียน</th><th>สัปดาห์/เทอม</th><th></th></tr></thead>
         <tbody>${
           classes
             .map((c) => {
               const count = students.filter((s) => s.classId === c.id).length;
               return `<tr>
-            <td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.subject || "—")}</td><td>${count}</td>
+            <td>${escapeHtml(c.name)}</td><td>${count}</td>
             <td><input class="input" type="number" min="1" style="width:70px;" data-term-weeks="${c.id}" value="${c.termWeeks ?? 18}"></td>
-            <td><input class="input" type="number" min="1" max="2" style="width:60px;" data-sessions-week="${c.id}" value="${c.sessionsPerWeek ?? 2}"></td>
             <td class="flex-gap">
               <button class="btn btn-sm" data-save-term="${c.id}">บันทึก</button>
               <button class="btn btn-sm btn-danger" data-del-class="${c.id}" data-count="${count}">ลบ</button>
             </td>
           </tr>`;
             })
-            .join("") || '<tr><td colspan="6" class="muted">ยังไม่มีห้องเรียน</td></tr>'
+            .join("") || '<tr><td colspan="4" class="muted">ยังไม่มีห้องเรียน</td></tr>'
+        }</tbody>
+      </table></div>
+    </div>
+
+    <div class="card">
+      <h2>วิชาที่สอน</h2>
+      <p class="text-sm muted">ตั้งชื่อวิชา + วัน-เวลาสอน (ใช้คำนวณ % เข้าเรียนที่คาดหวังเฉยๆ) วิชาเดียวสอนได้หลายวัน/หลายคาบ กด "+ เพิ่มคาบ" เพิ่มได้เรื่อยๆ<br>
+      ส่วนการ<strong>เปิด/ปิดให้เช็คชื่อจริง</strong> ไปกดที่แท็บ "ภาพรวม" ตอนถึงคาบเรียนจริง นักเรียนจะเช็คชื่อได้เฉพาะตอนที่เปิดอยู่เท่านั้น</p>
+      <form data-form="add-subject">
+        <label class="field"><span>ห้องเรียน</span>
+          <select class="input" name="classId" ${classes.length ? "required" : "disabled"}>
+            ${classes.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field"><span>ชื่อวิชา</span><input class="input" name="name" required placeholder="เช่น ศิลปะการขาย" ${classes.length ? "" : "disabled"}></label>
+        <label class="field"><span>รหัสวิชา (ถ้ามี)</span><input class="input" name="code" placeholder="เช่น 20202_2005"></label>
+        <div data-slot="schedule-rows"></div>
+        <button type="button" class="btn btn-sm" data-action="add-schedule-row" ${classes.length ? "" : "disabled"}>+ เพิ่มคาบ</button>
+        <button class="btn btn-primary btn-block" type="submit" style="margin-top:10px;" ${classes.length ? "" : "disabled"}>เพิ่มวิชา</button>
+      </form>
+      <div class="table-wrap section-gap"><table class="data">
+        <thead><tr><th>วิชา</th><th>ห้อง</th><th>ตารางสอน</th><th>สถานะ</th><th></th></tr></thead>
+        <tbody>${
+          subjects
+            .map((s) => {
+              const cls = classes.find((c) => c.id === s.classId);
+              const sched = (s.schedule || [])
+                .map((sl) => `${DAY_LABELS_TH[sl.day] || sl.day} ${sl.start}-${sl.end}`)
+                .join(", ") || "—";
+              return `<tr>
+            <td>${escapeHtml(s.name)}${s.code ? ` <span class="text-sm muted">(${escapeHtml(s.code)})</span>` : ""}</td>
+            <td>${escapeHtml(cls?.name || "—")}</td>
+            <td class="text-sm">${escapeHtml(sched)}</td>
+            <td>${s.isOpen ? '<span class="pill pill-good">🟢 เปิดเช็คชื่ออยู่</span>' : '<span class="pill pill-neutral">ปิดอยู่</span>'}</td>
+            <td><button class="btn btn-sm btn-danger" data-del-subject="${s.id}">ลบ</button></td>
+          </tr>`;
+            })
+            .join("") || '<tr><td colspan="5" class="muted">ยังไม่มีวิชา</td></tr>'
         }</tbody>
       </table></div>
     </div>
@@ -466,13 +567,16 @@ function renderClassesPanel(panel, data) {
     <div class="card">
       <h2>นำเข้าเช็คชื่อย้อนหลัง (จากใบรายชื่อกระดาษ)</h2>
       <p class="text-sm muted">ใช้ <strong>ครั้งเดียว</strong> ตอนเริ่มระบบ เพื่อย้อนกรอกการเช็คชื่อที่เคยจดในกระดาษไว้ก่อนหน้านี้ ให้ % การเข้าเรียนถูกต้องตั้งแต่สัปดาห์แรก
-      เลือกห้อง + วันที่เรียนจริง แล้วติ๊กว่าใครมาเรียนวันนั้นบ้าง — ถ้าวิชานั้นเรียน 2 คาบในวันเดียว ให้ทำฟอร์มนี้ซ้ำอีกครั้งสำหรับคาบที่ 2 (เลือกวันที่เดิม)<br>
+      เลือกห้อง + วิชา + วันที่เรียนจริง แล้วติ๊กว่าใครมาเรียนวันนั้นบ้าง — ถ้าวันนั้นมีหลายวิชา ให้ทำฟอร์มนี้ซ้ำอีกครั้งสำหรับอีกวิชา (เลือกวันที่เดิม)<br>
       <strong>ครั้งต่อไปหลังจากนี้ ให้นักเรียนเช็คชื่อด้วยตัวเองผ่านแอปตามปกติ ไม่ต้องใช้ฟอร์มนี้แล้ว</strong></p>
       <form data-form="backfill-attendance">
         <label class="field"><span>ห้องเรียน</span>
           <select class="input" name="classId" ${classes.length ? "required" : "disabled"}>
             ${classes.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}
           </select>
+        </label>
+        <label class="field"><span>วิชา</span>
+          <select class="input" name="subjectId" data-slot="backfill-subject" ${subjects.length ? "required" : "disabled"}></select>
         </label>
         <label class="field"><span>วันที่เรียน</span><input class="input" type="date" name="dateStr" max="${todayStr()}" required ${classes.length ? "" : "disabled"}></label>
         <div data-slot="backfill-roster" class="section-gap"></div>
@@ -517,9 +621,7 @@ function renderClassesPanel(panel, data) {
     const fd = new FormData(e.target);
     await addDoc(collection(db, "classes"), {
       name: fd.get("name").trim(),
-      subject: (fd.get("subject") || "").trim(),
       termWeeks: Number(fd.get("termWeeks")) || 18,
-      sessionsPerWeek: Number(fd.get("sessionsPerWeek")) || 2,
       createdAt: serverTimestamp(),
     });
     toast("เพิ่มห้องเรียนแล้ว");
@@ -530,12 +632,10 @@ function renderClassesPanel(panel, data) {
     btn.addEventListener("click", async () => {
       const classId = btn.dataset.saveTerm;
       const weeksInput = panel.querySelector(`[data-term-weeks="${classId}"]`);
-      const sessionsInput = panel.querySelector(`[data-sessions-week="${classId}"]`);
       btn.disabled = true;
       try {
         await updateDoc(doc(db, "classes", classId), {
           termWeeks: Number(weeksInput.value) || 18,
-          sessionsPerWeek: Number(sessionsInput.value) || 2,
         });
         toast("บันทึกค่าห้องเรียนแล้ว");
         refreshAndRerender("classes");
@@ -555,6 +655,65 @@ function renderClassesPanel(panel, data) {
       if (!confirm("ยืนยันลบห้องเรียนนี้?")) return;
       await deleteDoc(doc(db, "classes", btn.dataset.delClass));
       toast("ลบห้องเรียนแล้ว");
+      refreshAndRerender("classes");
+    });
+  });
+
+  const subjectForm = panel.querySelector('[data-form="add-subject"]');
+  const scheduleRowsEl = slot(panel, "schedule-rows");
+  let schedCount = 0;
+  function addScheduleRow() {
+    const idx = schedCount++;
+    const row = document.createElement("div");
+    row.className = "flex-gap";
+    row.dataset.schedRow = String(idx);
+    row.style.alignItems = "center";
+    row.innerHTML = `
+      <select class="input" name="sched${idx}_day" style="flex:1;">${dayOptions}</select>
+      <input class="input" type="time" name="sched${idx}_start" required style="flex:1;">
+      <span>–</span>
+      <input class="input" type="time" name="sched${idx}_end" required style="flex:1;">
+      <button type="button" class="btn btn-sm btn-ghost" data-action="remove-sched-row">ลบ</button>
+    `;
+    row.querySelector('[data-action="remove-sched-row"]').addEventListener("click", () => row.remove());
+    scheduleRowsEl.appendChild(row);
+  }
+  addScheduleRow();
+  subjectForm?.querySelector('[data-action="add-schedule-row"]').addEventListener("click", addScheduleRow);
+
+  subjectForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(subjectForm);
+    const schedule = [];
+    scheduleRowsEl.querySelectorAll("[data-sched-row]").forEach((row) => {
+      const idx = row.dataset.schedRow;
+      const day = fd.get(`sched${idx}_day`);
+      const start = fd.get(`sched${idx}_start`);
+      const end = fd.get(`sched${idx}_end`);
+      if (day && start && end) schedule.push({ day, start, end });
+    });
+    if (schedule.length === 0) {
+      toast("ใส่วัน-เวลาสอนอย่างน้อย 1 คาบ");
+      return;
+    }
+    await addDoc(collection(db, "subjects"), {
+      classId: fd.get("classId"),
+      name: fd.get("name").trim(),
+      code: (fd.get("code") || "").trim(),
+      schedule,
+      isOpen: false,
+      openSessionId: null,
+      createdAt: serverTimestamp(),
+    });
+    toast("เพิ่มวิชาแล้ว");
+    refreshAndRerender("classes");
+  });
+
+  panel.querySelectorAll("[data-del-subject]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("ยืนยันลบวิชานี้? ข้อมูลเช็คชื่อเก่าของวิชานี้จะยังอยู่ แต่จะไม่โชว์ในสรุปการเช็คชื่ออีก")) return;
+      await deleteDoc(doc(db, "subjects", btn.dataset.delSubject));
+      toast("ลบวิชาแล้ว");
       refreshAndRerender("classes");
     });
   });
@@ -656,8 +815,15 @@ function renderClassesPanel(panel, data) {
   const backfillForm = panel.querySelector('[data-form="backfill-attendance"]');
   if (backfillForm) {
     const backfillClassSelect = backfillForm.querySelector('[name="classId"]');
+    const backfillSubjectSelect = slot(backfillForm, "backfill-subject");
     const backfillRosterEl = slot(panel, "backfill-roster");
 
+    const renderBackfillSubjects = () => {
+      const subjList = subjects.filter((s) => s.classId === backfillClassSelect.value);
+      backfillSubjectSelect.innerHTML = subjList.length
+        ? subjList.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("")
+        : `<option value="">(ห้องนี้ยังไม่มีวิชา)</option>`;
+    };
     const renderBackfillRoster = () => {
       const list = students.filter((s) => s.classId === backfillClassSelect.value);
       backfillRosterEl.innerHTML = list.length
@@ -671,8 +837,14 @@ function renderClassesPanel(panel, data) {
             .join("")
         : `<p class="muted text-sm">ห้องนี้ยังไม่มีรายชื่อนักเรียน</p>`;
     };
-    backfillClassSelect?.addEventListener("change", renderBackfillRoster);
-    if (classes.length) renderBackfillRoster();
+    backfillClassSelect?.addEventListener("change", () => {
+      renderBackfillSubjects();
+      renderBackfillRoster();
+    });
+    if (classes.length) {
+      renderBackfillSubjects();
+      renderBackfillRoster();
+    }
 
     panel.querySelector('[data-action="select-all"]')?.addEventListener("click", () => {
       backfillRosterEl.querySelectorAll('input[type="checkbox"]').forEach((cb) => (cb.checked = true));
@@ -685,8 +857,13 @@ function renderClassesPanel(panel, data) {
       e.preventDefault();
       const fd = new FormData(backfillForm);
       const dateStr = fd.get("dateStr");
+      const subjectId = fd.get("subjectId");
       const presentIds = fd.getAll("present");
       if (!dateStr) return;
+      if (!subjectId) {
+        toast("ห้องนี้ยังไม่มีวิชา ไปเพิ่มวิชาก่อน");
+        return;
+      }
       if (presentIds.length === 0) {
         toast("ยังไม่ได้ติ๊กว่าใครมาเรียนเลย");
         return;
@@ -700,13 +877,13 @@ function renderClassesPanel(panel, data) {
         for (const studentId of presentIds) {
           const student = students.find((s) => s.id === studentId);
           if (!student) continue;
-          const result = await manualCheckinForDate(studentId, student, dateStr);
+          const result = await manualCheckinForDate(studentId, student, dateStr, subjectId);
           if (result.skipped) skipped++;
           else added++;
         }
         toast(
           `บันทึกเช็คชื่อย้อนหลังวันที่ ${dateStr} แล้ว ${added} คน` +
-            (skipped ? ` · ข้าม ${skipped} คน (มีเช็คชื่อวันนั้นครบ ${MAX_SESSIONS_PER_DAY} คาบแล้ว)` : "")
+            (skipped ? ` · ข้าม ${skipped} คน (เช็คชื่อวิชานี้วันนั้นไปแล้ว)` : "")
         );
         refreshAndRerender("classes");
       } catch (err) {
@@ -929,11 +1106,9 @@ function renderSettingsPanel(panel, data) {
   const cfg = data.cfg || {};
   panel.innerHTML = `
     <div class="card">
-      <h2>ช่วงเวลาเช็คอิน</h2>
-      <p class="text-sm muted">ปล่อยว่างถ้าไม่ต้องการจำกัดเวลา</p>
+      <h2>การตั้งค่าทั่วไป</h2>
+      <p class="text-sm muted">การเปิด/ปิดเช็คชื่อตอนนี้ครูเป็นคนกดเปิดเองที่แท็บ "ภาพรวม" ทีละวิชา (ไม่มีการตั้งช่วงเวลารวมแล้ว)</p>
       <form data-form="settings-window">
-        <label class="field"><span>เริ่ม</span><input class="input" type="time" name="checkinStart" value="${cfg.checkinStart || ""}"></label>
-        <label class="field"><span>สิ้นสุด</span><input class="input" type="time" name="checkinEnd" value="${cfg.checkinEnd || ""}"></label>
         <label class="field"><span>แจ้งเตือนถ้าไม่ใช้งานเกิน (วัน)</span><input class="input" type="number" name="inactivityDays" value="${cfg.inactivityDays || 3}" min="1"></label>
         <label class="field"><span>เกณฑ์เข้าเรียนขั้นต่ำ (%)</span><input class="input" type="number" name="minAttendancePct" value="${cfg.minAttendancePct ?? 80}" min="1" max="100"></label>
         <button class="btn btn-primary" type="submit">บันทึก</button>
@@ -952,8 +1127,6 @@ function renderSettingsPanel(panel, data) {
     await setDoc(
       doc(db, "config", "app"),
       {
-        checkinStart: fd.get("checkinStart") || null,
-        checkinEnd: fd.get("checkinEnd") || null,
         inactivityDays: Number(fd.get("inactivityDays")) || 3,
         minAttendancePct: Number(fd.get("minAttendancePct")) || 80,
         checkinSalt: cfg.checkinSalt,
