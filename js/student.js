@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
   getDocs, serverTimestamp, increment, setDoc,
-} from "./db.js?v=2026121701";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121701";
+} from "./db.js?v=2026121702";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121702";
 import {
   todayStr, timeHHMM, formatDateTime, withinWindow, dailyCode, resizeImage,
   averageHash, escapeHtml, sha256Hex, nextStreak,
-} from "./utils.js?v=2026121701";
+} from "./utils.js?v=2026121702";
 
 /** ------------------------------------------------------------------ onboarding */
 
@@ -19,6 +19,8 @@ export async function renderOnboarding() {
   const form = node.querySelector('[data-form="lookup"]');
   const errEl = slot(node, "lookup-error");
   const confirmBlock = slot(node, "confirm-block");
+  const confirmNameEl = slot(node, "confirm-name");
+  const confirmClassEl = slot(node, "confirm-class");
   const pinForm = node.querySelector('[data-form="pin"]');
   const pinErrEl = slot(node, "pin-error");
   let foundId = null;
@@ -43,8 +45,8 @@ export async function renderOnboarding() {
       const data = snap.data();
       foundId = studentId;
       const classSnap = await getDoc(doc(db, "classes", data.classId));
-      slot(node, "confirm-name").textContent = data.name;
-      slot(node, "confirm-class").textContent = classSnap.exists() ? classSnap.data().name : "—";
+      confirmNameEl.textContent = data.name;
+      confirmClassEl.textContent = classSnap.exists() ? classSnap.data().name : "—";
       pinErrEl.textContent = "";
       pinForm.reset();
       confirmBlock.style.display = "block";

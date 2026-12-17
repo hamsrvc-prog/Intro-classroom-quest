@@ -1,5 +1,5 @@
 // การเชื่อมต่อ Firebase กลาง: auth + firestore instance, ใช้ร่วมกันทั้งแอป
-import { firebaseConfig } from "./firebase-config.js?v=2026121701";
+import { firebaseConfig } from "./firebase-config.js?v=2026121702";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
   getAuth,

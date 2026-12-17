@@ -1,9 +1,9 @@
 import {
   auth, db, doc, getDoc, setDoc, onAuthStateChanged, signInAnonymously, signOut,
   configLooksUnset,
-} from "./db.js?v=2026121701";
-import { renderOnboarding, renderStudentHome } from "./student.js?v=2026121701";
-import { renderTeacherLogin, renderTeacherDash } from "./teacher.js?v=2026121701";
+} from "./db.js?v=2026121702";
+import { renderOnboarding, renderStudentHome } from "./student.js?v=2026121702";
+import { renderTeacherLogin, renderTeacherDash } from "./teacher.js?v=2026121702";
 
 const appEl = document.getElementById("app");
 
