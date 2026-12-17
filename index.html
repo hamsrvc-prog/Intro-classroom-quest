@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ภารกิจประจำวัน</title>
 <meta name="description" content="ระบบให้นักเรียนทำกิจกรรมและเช็คชื่อด้วยตนเอง ครูดูความคืบหน้าผ่าน dashboard">
-<link rel="manifest" href="manifest.json?v=2026121707">
+<link rel="manifest" href="manifest.json?v=2026121708">
 <meta name="theme-color" content="#3457d5">
-<link rel="icon" href="icons/favicon-32.png?v=2026121707" sizes="32x32" type="image/png">
-<link rel="icon" href="icons/favicon-16.png?v=2026121707" sizes="16x16" type="image/png">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2026121707">
+<link rel="icon" href="icons/favicon-32.png?v=2026121708" sizes="32x32" type="image/png">
+<link rel="icon" href="icons/favicon-16.png?v=2026121708" sizes="16x16" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2026121708">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="ภารกิจประจำวัน">
@@ -200,7 +200,7 @@
 </template>
 
 <template id="tpl-image-preview">
-  <div class="modal" style="max-width:420px;">
+  <div class="modal" style="max-width:min(90vw, 640px);">
     <div class="camera-frame" style="aspect-ratio:auto;"><img data-slot="full" alt="รูปเช็คอินขนาดเต็ม" style="width:100%;height:auto;"></div>
     <button class="btn btn-block" data-action="close-modal">ปิด</button>
   </div>
@@ -222,5 +222,5 @@
 </template>
 
 </body>
-<script type="module" src="js/app.js?v=2026121707"></script>
+<script type="module" src="js/app.js?v=2026121708"></script>
 </html>

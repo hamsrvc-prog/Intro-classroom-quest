@@ -1,10 +1,10 @@
 import {
   auth, db, doc, getDoc, setDoc, onAuthStateChanged, signInAnonymously, signOut,
   configLooksUnset,
-} from "./db.js?v=2026121707";
-import { renderOnboarding, renderStudentHome } from "./student.js?v=2026121707";
-import { renderTeacherLogin, renderTeacherDash } from "./teacher.js?v=2026121707";
-import { withTimeout } from "./utils.js?v=2026121707";
+} from "./db.js?v=2026121708";
+import { renderOnboarding, renderStudentHome } from "./student.js?v=2026121708";
+import { renderTeacherLogin, renderTeacherDash } from "./teacher.js?v=2026121708";
+import { withTimeout } from "./utils.js?v=2026121708";
 
 const appEl = document.getElementById("app");
 
@@ -46,7 +46,8 @@ export function renderTopbar(actionsHtml = "") {
   return node;
 }
 
-function setContent(node) {
+function setContent(node, { wide = false } = {}) {
+  appEl.classList.toggle("app-shell--wide", wide);
   appEl.innerHTML = "";
   appEl.appendChild(node);
 }
@@ -99,7 +100,7 @@ async function route() {
     } else {
       const teacherDoc = await getDoc(doc(db, "teachers", user.uid));
       if (teacherDoc.exists()) {
-        setContent(await renderTeacherDash());
+        setContent(await renderTeacherDash(), { wide: true });
       } else {
         toast("บัญชีนี้ไม่มีสิทธิ์ครู");
         await signOut(auth);
