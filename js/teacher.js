@@ -1,9 +1,9 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121703";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121703";
-import { todayStr, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml } from "./utils.js?v=2026121703";
+} from "./db.js?v=2026121704";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121704";
+import { todayStr, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml } from "./utils.js?v=2026121704";
 
 let currentData = null;
 let currentTab = "overview";

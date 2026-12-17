@@ -1,9 +1,10 @@
 import {
   auth, db, doc, getDoc, setDoc, onAuthStateChanged, signInAnonymously, signOut,
   configLooksUnset,
-} from "./db.js?v=2026121703";
-import { renderOnboarding, renderStudentHome } from "./student.js?v=2026121703";
-import { renderTeacherLogin, renderTeacherDash } from "./teacher.js?v=2026121703";
+} from "./db.js?v=2026121704";
+import { renderOnboarding, renderStudentHome } from "./student.js?v=2026121704";
+import { renderTeacherLogin, renderTeacherDash } from "./teacher.js?v=2026121704";
+import { withTimeout } from "./utils.js?v=2026121704";
 
 const appEl = document.getElementById("app");
 
@@ -59,10 +60,25 @@ async function boot() {
 
   window.addEventListener("hashchange", route);
 
+  // กันค้างที่หน้า "กำลังโหลด..." ตลอดไปถ้าเน็ตช้า/หลุดตอนเริ่มเชื่อมต่อ Firebase ครั้งแรก
+  // (onAuthStateChanged อาจไม่ยิง callback แรกเลยถ้าเครือข่ายมีปัญหาตั้งแต่ต้น)
+  let authResolved = false;
+  const bootTimeout = setTimeout(() => {
+    if (!authResolved) {
+      setContent(buildErrorState("เชื่อมต่อระบบไม่สำเร็จ (เครือข่ายช้าเกินไป) กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่"));
+    }
+  }, 15000);
+
   onAuthStateChanged(auth, async (user) => {
+    authResolved = true;
+    clearTimeout(bootTimeout);
     if (!user) {
       try {
-        await signInAnonymously(auth);
+        await withTimeout(
+          signInAnonymously(auth),
+          15000,
+          "เชื่อมต่อระบบไม่สำเร็จ (เครือข่ายช้าเกินไป) กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่"
+        );
       } catch (e) {
         setContent(buildErrorState("เชื่อมต่อระบบไม่สำเร็จ: " + e.message));
       }
@@ -145,7 +161,16 @@ function buildConfigWarning() {
 function buildErrorState(msg) {
   const div = document.createElement("div");
   div.className = "card empty-state";
-  div.textContent = msg;
+  div.style.maxWidth = "420px";
+  div.style.margin = "40px auto 0";
+  const p = document.createElement("p");
+  p.textContent = msg;
+  const btn = document.createElement("button");
+  btn.className = "btn btn-primary";
+  btn.textContent = "ลองใหม่อีกครั้ง";
+  btn.addEventListener("click", () => location.reload());
+  div.appendChild(p);
+  div.appendChild(btn);
   return div;
 }
 
