@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
   getDocs, serverTimestamp, increment, setDoc,
-} from "./db.js?v=2026121704";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121704";
+} from "./db.js?v=2026121705";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121705";
 import {
   todayStr, timeHHMM, formatDateTime, withinWindow, dailyCode, resizeImage,
   averageHash, escapeHtml, sha256Hex, nextStreak, withTimeout,
-} from "./utils.js?v=2026121704";
+} from "./utils.js?v=2026121705";
 
 /** ------------------------------------------------------------------ onboarding */
 
@@ -136,6 +136,7 @@ async function getTodaySessions(studentId) {
   const today = todayStr();
   const q = query(
     collection(db, "checkins"),
+    where("uid", "==", auth.currentUser.uid),
     where("studentId", "==", studentId),
     where("dateStr", "==", today)
   );
@@ -398,7 +399,13 @@ async function renderMissionList(container, student, studentId, studentRef) {
   const missionsSnap = await getDocs(
     query(collection(db, "missions"), where("classId", "==", student.classId), where("active", "==", true))
   );
-  const subsSnap = await getDocs(query(collection(db, "submissions"), where("studentId", "==", studentId)));
+  const subsSnap = await getDocs(
+    query(
+      collection(db, "submissions"),
+      where("uid", "==", auth.currentUser.uid),
+      where("studentId", "==", studentId)
+    )
+  );
 
   const today = todayStr();
   const doneOnce = new Set();
