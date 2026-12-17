@@ -447,6 +447,7 @@ function renderClassesPanel(panel, data) {
     <div class="card">
       <h2>เพิ่ม/อัปเดตรายชื่อนักเรียน (ล็อกอินด้วยรหัส + PIN)</h2>
       <p class="text-sm muted">วาง 1 คนต่อบรรทัด รูปแบบ <code>รหัสนักเรียน,ชื่อ-นามสกุล</code> หรือใส่ PIN เองท้ายบรรทัดก็ได้ <code>รหัสนักเรียน,ชื่อ-นามสกุล,PIN</code><br>
+      วางจาก Excel/Google ชีตตรงๆ ก็ได้เหมือนกัน (คั่นด้วย tab อัตโนมัติ) ไม่ต้องแก้เป็น comma เอง<br>
       ถ้าไม่ใส่ PIN ระบบจะสุ่มให้ 4 หลัก และโชว์ให้คัดลอกไปแจกหลังกดเพิ่ม (ดูย้อนหลังไม่ได้ เก็บไว้ให้ดี)</p>
       <form data-form="add-roster">
         <label class="field"><span>ห้องเรียน</span>
@@ -577,7 +578,11 @@ function renderClassesPanel(panel, data) {
     btn.textContent = "กำลังบันทึก…";
     try {
       for (const line of lines) {
-        const parts = line.split(",").map((p) => p.trim());
+        // รองรับทั้งคั่นด้วย comma, tab (วางมาจาก Excel), หรือเว้นวรรคติดกันตั้งแต่ 2 ช่องขึ้นไป
+        const parts = line
+          .split(/,|\t|\s{2,}/)
+          .map((p) => p.trim())
+          .filter(Boolean);
         const [studentId, name, providedPin] = parts;
         if (!studentId || !name) {
           skipped++;
