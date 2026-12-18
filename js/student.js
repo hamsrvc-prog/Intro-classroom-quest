@@ -1,13 +1,13 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
-  getDocs, serverTimestamp, increment, setDoc, runTransaction, getFcmToken,
-} from "./db.js?v=2026121719";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121719";
+  getDocs, serverTimestamp, increment, setDoc, runTransaction, getFcmToken, onForegroundPush,
+} from "./db.js?v=2026121720";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121720";
 import {
   todayStr, formatDateTime, dailyCode, resizeImage,
   averageHash, escapeHtml, sha256Hex, nextStreak, withTimeout,
   getCurrentLocation, distanceMeters,
-} from "./utils.js?v=2026121719";
+} from "./utils.js?v=2026121720";
 
 /** ------------------------------------------------------------------ onboarding */
 
@@ -139,6 +139,8 @@ export async function renderStudentHome(studentId) {
 }
 
 /** ขอ permission แจ้งเตือน + บันทึก FCM token ไว้ให้ครูยิงแจ้งเตือนมาถึงได้ (เปิดเช็คชื่อ/มอบหมายภารกิจใหม่) */
+let foregroundPushListenerAttached = false;
+
 async function registerPushToken(studentId, classId) {
   const token = await getFcmToken();
   if (!token) return;
@@ -151,6 +153,17 @@ async function registerPushToken(studentId, classId) {
     });
   } catch {
     /* ไม่ได้บันทึกก็ไม่เป็นไร แค่จะไม่ได้รับแจ้งเตือน */
+  }
+
+  // ถ้าเปิดแอปค้างไว้อยู่พอดีตอนแจ้งเตือนมา (foreground) service worker จะไม่โชว์ให้เอง ต้องดักเองตรงนี้
+  if (!foregroundPushListenerAttached) {
+    foregroundPushListenerAttached = true;
+    onForegroundPush((payload) => {
+      const title = payload.notification?.title || "แจ้งเตือน";
+      const body = payload.notification?.body || "";
+      toast(body ? `${title}: ${body}` : title);
+      if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    });
   }
 }
 

@@ -24,5 +24,6 @@ messaging.onBackgroundMessage((payload) => {
     body: payload.notification?.body || "",
     icon: "icons/icon-192.png",
     badge: "icons/icon-192.png",
+    vibrate: [200, 100, 200], // สั่น (ใช้ได้เฉพาะ Android - iPhone/Safari ไม่รองรับการสั่นจาก web push ไม่ว่าจะตั้งยังไง เป็นข้อจำกัดของ iOS เอง)
   });
 });
