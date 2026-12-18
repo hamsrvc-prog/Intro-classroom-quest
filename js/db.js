@@ -1,5 +1,5 @@
 // การเชื่อมต่อ Firebase กลาง: auth + firestore instance, ใช้ร่วมกันทั้งแอป
-import { firebaseConfig, vapidKey } from "./firebase-config.js?v=2026121722";
+import { firebaseConfig, vapidKey } from "./firebase-config.js?v=2026121723";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getMessaging, getToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 import {

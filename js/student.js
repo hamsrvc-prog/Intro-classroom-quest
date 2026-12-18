@@ -1,13 +1,13 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
   getDocs, serverTimestamp, increment, setDoc, runTransaction, getFcmToken, onForegroundPush,
-} from "./db.js?v=2026121722";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121722";
+} from "./db.js?v=2026121723";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121723";
 import {
   todayStr, formatDateTime, dailyCode, resizeImage,
   averageHash, escapeHtml, sha256Hex, nextStreak, withTimeout,
   getCurrentLocation, distanceMeters,
-} from "./utils.js?v=2026121722";
+} from "./utils.js?v=2026121723";
 
 /** ------------------------------------------------------------------ onboarding */
 
@@ -686,7 +686,7 @@ function openQuizMission(mission, studentId, studentRef) {
         <span>📷 แนบรูปถ่าย (บังคับ)</span>
         <div class="card-row" style="align-items:center;gap:10px;">
           <img data-slot="photo-preview" style="width:72px;height:72px;border-radius:8px;object-fit:cover;display:none;" alt="รูปที่แนบ">
-          <input type="file" accept="image/*" capture="environment" data-slot="photo-input">
+          <input type="file" accept="image/*" data-slot="photo-input">
         </div>
       </div>`
     : "";
