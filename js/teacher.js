@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121711";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121711";
+} from "./db.js?v=2026121712";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121712";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121711";
+} from "./utils.js?v=2026121712";
 
 let currentData = null;
 let currentTab = "overview";
@@ -203,6 +203,59 @@ function relativeTime(ms) {
   return `${days} วันที่แล้ว`;
 }
 
+/**
+ * ข้อความสรุปเช็คชื่อวันนี้ของห้อง สำหรับให้ครูคัดลอกไปวางส่งเองในไลน์กลุ่มผู้ปกครอง
+ * (ตั้งใจให้ครูกดคัดลอกแล้ว "วาง" ส่งเองผ่านไลน์ปกติ ไม่ได้ยิงเข้าไลน์อัตโนมัติ เพราะการส่งอัตโนมัติผ่าน LINE Official Account
+ * ต้องใช้โควต้าข้อความ/อาจมีค่าใช้จ่าย และต้องตั้งค่าบัญชี LINE Developers ต่างหากซึ่งนอกเหนือขอบเขตเว็บแอปนี้)
+ */
+function buildLineSummary(cls, list, activeSubjects, todayCheckins) {
+  const lines = [`📋 สรุปเช็คชื่อ ${cls.name}`, `วันที่ ${todayStr()}`, ""];
+
+  if (activeSubjects.length === 0) {
+    lines.push("วันนี้ยังไม่มีวิชาเปิดเช็คชื่อ");
+  } else {
+    activeSubjects.forEach((subj) => {
+      const present = [];
+      const absent = [];
+      list.forEach((s) => {
+        const sessions = todayCheckins[s.id] || [];
+        const c = sessions.find((x) => x.subjectId === subj.id);
+        if (c) present.push(s.name);
+        else absent.push(s.name);
+      });
+      lines.push(`วิชา ${subj.name}: เช็คชื่อแล้ว ${present.length}/${list.length} คน`);
+      if (absent.length > 0) lines.push(`ขาด/ยังไม่เช็คชื่อ: ${absent.join(", ")}`);
+      lines.push("");
+    });
+  }
+
+  lines.push("(ส่งจากระบบภารกิจประจำวัน)");
+  return lines.join("\n");
+}
+
+/** คัดลอกข้อความลงคลิปบอร์ด คืน true/false ว่าสำเร็จไหม (รองรับทั้งเบราว์เซอร์ใหม่และเก่า) */
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
 /** ------------------------------------------------------------------ overview */
 
 function renderOverviewPanel(panel, data) {
@@ -278,7 +331,10 @@ function renderOverviewPanel(panel, data) {
         .join("");
 
       return `<div class="card">
-        <h2>${escapeHtml(cls.name)}</h2>
+        <div class="card-row" style="align-items:center;">
+          <h2 style="margin:0;">${escapeHtml(cls.name)}</h2>
+          <button class="btn btn-sm" data-copy-line-summary="${cls.id}">📋 คัดลอกสรุปส่งไลน์</button>
+        </div>
         <p class="text-sm muted">${list.length} คน</p>
         ${subjectBar}
         <div class="table-wrap"><table class="data">
@@ -288,6 +344,20 @@ function renderOverviewPanel(panel, data) {
       </div>`;
     })
     .join("");
+
+  panel.querySelectorAll("[data-copy-line-summary]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const cls = classes.find((c) => c.id === btn.dataset.copyLineSummary);
+      const classSubjects = subjects.filter((s) => s.classId === cls.id);
+      const list = students.filter((s) => s.classId === cls.id);
+      const referencedSubjectIds = new Set();
+      list.forEach((s) => (todayCheckins[s.id] || []).forEach((c) => c.subjectId && referencedSubjectIds.add(c.subjectId)));
+      const activeSubjects = classSubjects.filter((s) => s.isOpen || referencedSubjectIds.has(s.id));
+      const text = buildLineSummary(cls, list, activeSubjects, todayCheckins);
+      const ok = await copyText(text);
+      toast(ok ? "คัดลอกสรุปแล้ว ไปวางในไลน์กลุ่มผู้ปกครองได้เลย" : "คัดลอกไม่สำเร็จ ลองกดอีกครั้ง");
+    });
+  });
 
   panel.querySelectorAll("[data-toggle-subject]").forEach((btn) => {
     btn.addEventListener("click", async () => {
