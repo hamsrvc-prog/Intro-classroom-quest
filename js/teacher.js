@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121713";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121713";
+} from "./db.js?v=2026121714";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121714";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121713";
+} from "./utils.js?v=2026121714";
 
 let currentData = null;
 let currentTab = "overview";
@@ -949,13 +949,17 @@ function renderClassesPanel(panel, data) {
         classes.length > 0
           ? `<div class="card-row" style="background:var(--bad-dim);border-radius:10px;padding:12px;margin-bottom:14px;align-items:center;">
         <div>
-          <strong class="text-sm" style="color:var(--bad);">รีเซ็ต PIN นักเรียนทุกคนในห้อง</strong>
-          <p class="text-sm muted" style="margin:4px 0 0;">สุ่ม PIN ใหม่ให้ทุกคนในห้องที่เลือกพร้อมกัน ทุกคนจะต้องล็อกอินใหม่ด้วย PIN ใหม่ (อุปกรณ์เดิมที่เคยผูกไว้จะหลุดหมด) ใช้เมื่อสงสัยว่า PIN ชุดเดิมหลุด/ถูกแชร์กันเท่านั้น</p>
+          <strong class="text-sm" style="color:var(--bad);">รีเซ็ต PIN นักเรียนทุกคน${classes.length > 1 ? "ในห้อง" : ""}</strong>
+          <p class="text-sm muted" style="margin:4px 0 0;">สุ่ม PIN ใหม่ให้ทุกคน${classes.length > 1 ? "ในห้องที่เลือก" : "ในห้อง " + escapeHtml(classes[0].name)}พร้อมกัน ทุกคนจะต้องล็อกอินใหม่ด้วย PIN ใหม่ (อุปกรณ์เดิมที่เคยผูกไว้จะหลุดหมด) ใช้เมื่อสงสัยว่า PIN ชุดเดิมหลุด/ถูกแชร์กันเท่านั้น</p>
         </div>
         <div class="flex-gap" style="align-items:center;">
-          <select class="input" data-slot="bulk-reset-class" style="min-width:140px;">
-            ${classes.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}
-          </select>
+          ${
+            classes.length > 1
+              ? `<select class="input" data-slot="bulk-reset-class" style="min-width:140px;">
+                  ${classes.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}
+                </select>`
+              : ""
+          }
           <button class="btn btn-sm btn-danger" data-action="bulk-reset-pin">รีเซ็ต PIN ทุกคน</button>
         </div>
       </div>`
@@ -1327,7 +1331,7 @@ function renderClassesPanel(panel, data) {
   const bulkResetBtn = panel.querySelector('[data-action="bulk-reset-pin"]');
   if (bulkResetBtn) {
     bulkResetBtn.addEventListener("click", async () => {
-      const classId = panel.querySelector('[data-slot="bulk-reset-class"]').value;
+      const classId = panel.querySelector('[data-slot="bulk-reset-class"]')?.value || classes[0]?.id;
       const cls = classes.find((c) => c.id === classId);
       const targetStudents = students.filter((s) => s.classId === classId);
       if (targetStudents.length === 0) {

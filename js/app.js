@@ -1,10 +1,10 @@
 import {
   auth, db, doc, getDoc, setDoc, onAuthStateChanged, signInAnonymously, signOut,
   configLooksUnset,
-} from "./db.js?v=2026121713";
-import { renderOnboarding, renderStudentHome } from "./student.js?v=2026121713";
-import { renderTeacherLogin, renderTeacherDash } from "./teacher.js?v=2026121713";
-import { withTimeout } from "./utils.js?v=2026121713";
+} from "./db.js?v=2026121714";
+import { renderOnboarding, renderStudentHome } from "./student.js?v=2026121714";
+import { renderTeacherLogin, renderTeacherDash } from "./teacher.js?v=2026121714";
+import { withTimeout } from "./utils.js?v=2026121714";
 
 const appEl = document.getElementById("app");
 
