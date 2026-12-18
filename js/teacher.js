@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121714";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121714";
+} from "./db.js?v=2026121715";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121715";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121714";
+} from "./utils.js?v=2026121715";
 
 let currentData = null;
 let currentTab = "overview";
@@ -644,6 +644,39 @@ function renderPhotosPanel(panel, data) {
 
 const historyFilters = { studentId: "" };
 
+/** โชว์คำตอบจริงที่เด็กส่งมา ตามประเภทภารกิจ (ให้ครู/ผู้ปกครองเห็นเนื้อหาทั้งหมด ไม่ใช่แค่สถานะ) */
+function renderSubmissionAnswers(sub, mission) {
+  if (sub.type === "quiz") {
+    const qs = mission?.content?.questions || [];
+    const answers = sub.data?.answers || [];
+    if (qs.length === 0) return "";
+    return `<div style="margin-top:4px;">
+      ${qs
+        .map((q, i) => {
+          const picked = answers[i];
+          const correct = picked === q.correctIndex;
+          const pickedText = picked != null && q.choices?.[picked] != null ? q.choices[picked] : "(ไม่ได้ตอบ)";
+          return `<div class="text-sm" style="padding:4px 0;">
+            ${correct ? "✅" : "❌"} ${i + 1}. ${escapeHtml(q.q)}<br>
+            <span class="muted">ตอบ: ${escapeHtml(pickedText)}${!correct ? ` (เฉลย: ${escapeHtml(q.choices?.[q.correctIndex] ?? "—")})` : ""}</span>
+          </div>`;
+        })
+        .join("")}
+    </div>`;
+  }
+  if (sub.type === "reading") {
+    const reflection = sub.data?.reflection || "";
+    if (!reflection) return "";
+    return `<div class="text-sm" style="margin-top:4px;background:var(--surface-2);border-radius:8px;padding:8px 10px;white-space:pre-wrap;">${escapeHtml(reflection)}</div>`;
+  }
+  if (sub.type === "challenge") {
+    const note = sub.data?.note || "";
+    if (!note) return "";
+    return `<div class="text-sm" style="margin-top:4px;background:var(--surface-2);border-radius:8px;padding:8px 10px;white-space:pre-wrap;">${escapeHtml(note)}</div>`;
+  }
+  return "";
+}
+
 function renderHistoryPanel(panel, data) {
   const { classes, students, missions, submissions } = data;
   const missionMap = Object.fromEntries(missions.map((m) => [m.id, m]));
@@ -705,12 +738,15 @@ function renderHistoryPanel(panel, data) {
               switches > 0
                 ? `<span class="pill pill-warn">⚠️ ออกจากหน้า ${switches} ครั้ง${awaySec ? ` (~${awaySec} วิ)` : ""}</span>`
                 : `<span class="pill pill-good">ไม่ออกจากหน้าเลย</span>`;
-            return `<div class="card-row" style="padding:10px 0;border-bottom:1px solid var(--border);">
-              <div>
-                <strong class="text-sm">${icons[sub.type] || "•"} ${escapeHtml(mission?.title || "(ลบภารกิจนี้ไปแล้ว)")}</strong>
-                <div class="text-sm muted">${sub.dateStr}${sub.completedAt ? ` · ${timeHHMM(sub.completedAt)} น.` : ""} · ${sub.pointsAwarded ?? 0} คะแนน</div>
+            return `<div class="card-row" style="padding:10px 0;border-bottom:1px solid var(--border);flex-direction:column;align-items:stretch;">
+              <div class="card-row" style="align-items:center;">
+                <div>
+                  <strong class="text-sm">${icons[sub.type] || "•"} ${escapeHtml(mission?.title || "(ลบภารกิจนี้ไปแล้ว)")}</strong>
+                  <div class="text-sm muted">${sub.dateStr}${sub.completedAt ? ` · ${timeHHMM(sub.completedAt)} น.` : ""} · ${sub.pointsAwarded ?? 0} คะแนน</div>
+                </div>
+                ${switchHtml}
               </div>
-              ${switchHtml}
+              ${renderSubmissionAnswers(sub, mission)}
             </div>`;
           })
           .join("")
