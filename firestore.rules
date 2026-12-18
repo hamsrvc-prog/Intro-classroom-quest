@@ -93,5 +93,12 @@ service cloud.firestore {
       allow create: if isSignedIn();
       allow update, delete: if isTeacher();
     }
+
+    // ----- รหัสผูกกลุ่มไลน์ชั่วคราว (ครูสร้างจากหน้าเว็บ, Cloudflare Worker เป็นคนอ่าน/ลบผ่าน service account
+    // ซึ่งข้ามกฎพวกนี้ไปอยู่แล้ว - กฎนี้คุมแค่ฝั่งเว็บของครูเอง) -----
+    match /pairingCodes/{code} {
+      allow read, create, delete: if isTeacher();
+      allow update: if false;
+    }
   }
 }

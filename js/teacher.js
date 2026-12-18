@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121715";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121715";
+} from "./db.js?v=2026121716";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121716";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121715";
+} from "./utils.js?v=2026121716";
 
 let currentData = null;
 let currentTab = "overview";
@@ -85,6 +85,7 @@ const tabRenderers = {
   alerts: renderAlertsPanel,
   classes: renderClassesPanel,
   missions: renderMissionsPanel,
+  line: renderLinePanel,
   settings: renderSettingsPanel,
 };
 
@@ -1598,6 +1599,100 @@ function renderMissionsPanel(panel, data) {
       refreshAndRerender("missions");
     });
   });
+}
+
+/** ------------------------------------------------------------------ line */
+
+function randomPairingCode() {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+function renderLinePanel(panel, data) {
+  const { classes } = data;
+
+  if (classes.length === 0) {
+    panel.innerHTML = `<div class="empty-state">ยังไม่มีห้องเรียน ไปที่แท็บ "ห้องเรียน" เพื่อสร้างห้องก่อน</div>`;
+    return;
+  }
+
+  panel.innerHTML = `
+    <div class="card">
+      <h2>เชื่อมต่อไลน์กลุ่มผู้ปกครอง</h2>
+      <p class="text-sm muted">
+        เมื่อเชื่อมต่อแล้ว ใครก็ได้ในกลุ่มพิมพ์ <strong>"สรุปการเข้าแถววันนี้"</strong> ในกลุ่มเมื่อไหร่ก็ได้
+        ระบบจะตอบกลับสรุปทันที (ฟรี ไม่เสียโควต้า ไม่ว่ากลุ่มจะมีกี่คน) หรือพิมพ์ <strong>"สรุป 25/11/2026"</strong>
+        เพื่อขอสรุปของวันย้อนหลังก็ได้ — ต้องตั้งค่า LINE Official Account + Cloudflare Worker ก่อนครั้งเดียว
+        (ดูขั้นตอนใน README.md หัวข้อ "เชื่อมต่อไลน์กลุ่มผู้ปกครอง")
+      </p>
+    </div>
+    <div class="section-gap" data-slot="class-cards"></div>
+  `;
+
+  function renderClassCards() {
+    const container = panel.querySelector('[data-slot="class-cards"]');
+    container.innerHTML = classes
+      .map((cls) => {
+        const connected = !!cls.lineGroupId;
+        return `<div class="card">
+          <div class="card-row" style="align-items:center;">
+            <h2 style="margin:0;">${escapeHtml(cls.name)}</h2>
+            ${
+              connected
+                ? '<span class="pill pill-good">เชื่อมต่อแล้ว ✅</span>'
+                : '<span class="pill pill-neutral">ยังไม่เชื่อมต่อ</span>'
+            }
+          </div>
+          <div class="flex-gap" style="margin-top:10px;">
+            ${
+              connected
+                ? `<button class="btn btn-sm btn-danger" data-disconnect-line="${cls.id}">ยกเลิกการเชื่อมต่อ</button>`
+                : `<button class="btn btn-sm btn-primary" data-gen-pairing="${cls.id}">สร้างรหัสผูกกลุ่ม</button>`
+            }
+          </div>
+          <div data-slot="pairing-result-${cls.id}"></div>
+        </div>`;
+      })
+      .join("");
+
+    container.querySelectorAll("[data-gen-pairing]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const classId = btn.dataset.genPairing;
+        const cls = classes.find((c) => c.id === classId);
+        btn.disabled = true;
+        try {
+          const code = randomPairingCode();
+          await setDoc(doc(db, "pairingCodes", code), { classId, createdAt: serverTimestamp() });
+          const resultEl = container.querySelector(`[data-slot="pairing-result-${classId}"]`);
+          resultEl.innerHTML = `<div class="card" style="background:var(--accent-dim);border-color:var(--accent);margin-top:10px;">
+            <p class="text-sm">เชิญบอทไลน์เข้ากลุ่มผู้ปกครองของห้อง "${escapeHtml(cls.name)}" ก่อน (ถ้ายังไม่เชิญ) แล้วให้ใครก็ได้ในกลุ่มพิมพ์ข้อความนี้ในกลุ่ม:</p>
+            <p style="font-size:1.4em;font-weight:700;letter-spacing:2px;margin:8px 0;">ผูกรหัส ${code}</p>
+            <p class="text-sm muted">รหัสนี้ใช้ได้ 15 นาที เมื่อผูกสำเร็จ บอทจะตอบยืนยันในกลุ่มเอง</p>
+          </div>`;
+        } catch (err) {
+          toast("สร้างรหัสไม่สำเร็จ: " + err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+
+    container.querySelectorAll("[data-disconnect-line]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const classId = btn.dataset.disconnectLine;
+        if (!confirm("ยกเลิกการเชื่อมต่อกลุ่มไลน์ของห้องนี้? (ต้องผูกรหัสใหม่ถึงจะใช้ได้อีกครั้ง)")) return;
+        btn.disabled = true;
+        try {
+          await updateDoc(doc(db, "classes", classId), { lineGroupId: null });
+          refreshAndRerender("line");
+        } catch (err) {
+          toast("ยกเลิกไม่สำเร็จ: " + err.message);
+          btn.disabled = false;
+        }
+      });
+    });
+  }
+
+  renderClassCards();
 }
 
 /** ------------------------------------------------------------------ settings */
