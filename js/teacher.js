@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121721";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121721";
+} from "./db.js?v=2026121722";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121722";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121721";
+} from "./utils.js?v=2026121722";
 
 let currentData = null;
 let currentTab = "overview";
@@ -792,7 +792,11 @@ function renderHistoryPanel(panel, data) {
                   <strong class="text-sm">${icons[sub.type] || "•"} ${escapeHtml(mission?.title || "(ลบภารกิจนี้ไปแล้ว)")}</strong>
                   <div class="text-sm muted">${sub.dateStr}${sub.completedAt ? ` · ${timeHHMM(sub.completedAt)} น.` : ""} · ${sub.pointsAwarded ?? 0} คะแนน</div>
                 </div>
-                ${switchHtml}
+                <div class="flex-gap" style="align-items:center;">
+                  ${switchHtml}
+                  <button class="btn btn-sm btn-danger" data-reset-sub="${sub.id}" data-student="${sub.studentId}"
+                    data-points="${sub.pointsAwarded ?? 0}" data-fire="${sub.fireAwarded ?? 0}">รีเซ็ตให้ทำใหม่</button>
+                </div>
               </div>
               ${renderSubmissionAnswers(sub, mission)}
             </div>`;
@@ -808,6 +812,35 @@ function renderHistoryPanel(panel, data) {
         img.addEventListener("click", () => {
           const backdrop = openModal("tpl-image-preview");
           slot(backdrop, "full").src = img.src;
+        });
+      });
+
+    slot(panel, "results")
+      .querySelectorAll("[data-reset-sub]")
+      .forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          if (
+            !confirm(
+              "รีเซ็ตภารกิจนี้ให้นักเรียนทำใหม่ได้? ระบบจะลบงานที่ส่งไปแล้วและดึงคะแนน/ไฟที่ได้จากครั้งนี้คืน " +
+                "(ถ้าเป็นภารกิจทำครั้งเดียว นักเรียนจะกลับไปเห็นปุ่ม \"เริ่มทำ\" อีกครั้ง)"
+            )
+          )
+            return;
+          btn.disabled = true;
+          try {
+            const points = Number(btn.dataset.points) || 0;
+            const fire = Number(btn.dataset.fire) || 0;
+            await deleteDoc(doc(db, "submissions", btn.dataset.resetSub));
+            await updateDoc(doc(db, "students", btn.dataset.student), {
+              totalPoints: increment(-points),
+              fireCount: increment(-fire),
+            });
+            toast("รีเซ็ตแล้ว นักเรียนทำภารกิจนี้ใหม่ได้เลย");
+            refreshAndRerender("history");
+          } catch (err) {
+            toast("รีเซ็ตไม่สำเร็จ: " + err.message);
+            btn.disabled = false;
+          }
         });
       });
   }
