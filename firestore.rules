@@ -100,5 +100,18 @@ service cloud.firestore {
       allow read, create, delete: if isTeacher();
       allow update: if false;
     }
+
+    // ----- ของรางวัลที่แลกด้วยไฟ (ครูกำหนด): อ่านได้ทุกคนที่ล็อกอิน แก้ไขได้เฉพาะครู -----
+    match /rewards/{rewardId} {
+      allow read: if isSignedIn();
+      allow write: if isTeacher();
+    }
+
+    // ----- คำขอแลกของรางวัล: อ่านได้เฉพาะเจ้าของหรือครู สร้างได้เฉพาะของตัวเอง แก้ไข/ลบ(มอบของแล้ว)ได้เฉพาะครู -----
+    match /redemptions/{redemptionId} {
+      allow read: if isTeacher() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSelfUid('uid');
+      allow update, delete: if isTeacher();
+    }
   }
 }

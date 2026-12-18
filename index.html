@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ภารกิจประจำวัน</title>
 <meta name="description" content="ระบบให้นักเรียนทำกิจกรรมและเช็คชื่อด้วยตนเอง ครูดูความคืบหน้าผ่าน dashboard">
-<link rel="manifest" href="manifest.json?v=2026121716">
+<link rel="manifest" href="manifest.json?v=2026121717">
 <meta name="theme-color" content="#3457d5">
-<link rel="icon" href="icons/favicon-32.png?v=2026121716" sizes="32x32" type="image/png">
-<link rel="icon" href="icons/favicon-16.png?v=2026121716" sizes="16x16" type="image/png">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2026121716">
+<link rel="icon" href="icons/favicon-32.png?v=2026121717" sizes="32x32" type="image/png">
+<link rel="icon" href="icons/favicon-16.png?v=2026121717" sizes="16x16" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2026121717">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="ภารกิจประจำวัน">
@@ -77,8 +77,10 @@
         <div class="stat-grid" style="flex:none;display:flex;gap:10px;">
           <div class="stat-tile"><div class="num" data-slot="points">0</div><div class="label">คะแนนรวม</div></div>
           <div class="stat-tile"><div class="num" data-slot="streak">0🔥</div><div class="label">เช็คอินต่อเนื่อง</div></div>
+          <div class="stat-tile"><div class="num" data-slot="fire">0🔥</div><div class="label">ไฟสะสม</div></div>
         </div>
       </div>
+      <button class="btn btn-sm" data-action="open-reward-shop" style="margin-top:10px;">🎁 ร้านแลกของรางวัล</button>
     </div>
 
     <div class="card" data-slot="checkin-card"></div>
@@ -206,6 +208,17 @@
   </div>
 </template>
 
+<template id="tpl-reward-shop">
+  <div class="modal" style="max-width:min(92vw, 480px);">
+    <div class="card-row" style="align-items:center;">
+      <h2 style="margin:0;">🎁 ร้านแลกของรางวัล</h2>
+      <button class="btn btn-sm" data-action="close-modal">ปิด</button>
+    </div>
+    <p class="text-sm muted">🔥 ไฟของคุณตอนนี้: <strong data-slot="my-fire">0</strong></p>
+    <div data-slot="reward-list"></div>
+  </div>
+</template>
+
 <template id="tpl-teacher-dash">
   <div>
     <div class="tabs" data-slot="tabs">
@@ -216,6 +229,7 @@
       <div class="tab" data-tab="alerts">แจ้งเตือน</div>
       <div class="tab" data-tab="classes">ห้องเรียน</div>
       <div class="tab" data-tab="missions">ภารกิจ</div>
+      <div class="tab" data-tab="rewards">🔥 ของรางวัล</div>
       <div class="tab" data-tab="line">LINE</div>
       <div class="tab" data-tab="settings">ตั้งค่า</div>
     </div>
@@ -224,5 +238,5 @@
 </template>
 
 </body>
-<script type="module" src="js/app.js?v=2026121716"></script>
+<script type="module" src="js/app.js?v=2026121717"></script>
 </html>

@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121716";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121716";
+} from "./db.js?v=2026121717";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121717";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121716";
+} from "./utils.js?v=2026121717";
 
 let currentData = null;
 let currentTab = "overview";
@@ -85,6 +85,7 @@ const tabRenderers = {
   alerts: renderAlertsPanel,
   classes: renderClassesPanel,
   missions: renderMissionsPanel,
+  rewards: renderRewardsPanel,
   line: renderLinePanel,
   settings: renderSettingsPanel,
 };
@@ -130,13 +131,16 @@ async function refreshAndRerender(tabName) {
 }
 
 async function loadData() {
-  const [classesSnap, studentsSnap, missionsSnap, subjectsSnap, submissionsSnap] = await Promise.all([
-    getDocs(collection(db, "classes")),
-    getDocs(collection(db, "students")),
-    getDocs(collection(db, "missions")),
-    getDocs(collection(db, "subjects")),
-    getDocs(collection(db, "submissions")),
-  ]);
+  const [classesSnap, studentsSnap, missionsSnap, subjectsSnap, submissionsSnap, rewardsSnap, redemptionsSnap] =
+    await Promise.all([
+      getDocs(collection(db, "classes")),
+      getDocs(collection(db, "students")),
+      getDocs(collection(db, "missions")),
+      getDocs(collection(db, "subjects")),
+      getDocs(collection(db, "submissions")),
+      getDocs(collection(db, "rewards")),
+      getDocs(collection(db, "redemptions")),
+    ]);
   const classes = classesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const students = studentsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
   const missions = missionsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -144,6 +148,10 @@ async function loadData() {
   const submissions = submissionsSnap.docs
     .map((d) => ({ id: d.id, ...d.data() }))
     .sort((a, b) => (b.completedAt?.seconds || 0) - (a.completedAt?.seconds || 0));
+  const rewards = rewardsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const redemptions = redemptionsSnap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (b.redeemedAt?.seconds || 0) - (a.redeemedAt?.seconds || 0));
 
   const authSnap = await getDocs(collection(db, "studentAuth"));
   const authMap = {};
@@ -190,7 +198,20 @@ async function loadData() {
     await setDoc(cfgRef, cfg);
   }
 
-  return { classes, students, missions, subjects, submissions, flags, todayCheckins, attendanceCounts, cfg, authMap };
+  return {
+    classes,
+    students,
+    missions,
+    subjects,
+    submissions,
+    rewards,
+    redemptions,
+    flags,
+    todayCheckins,
+    attendanceCounts,
+    cfg,
+    authMap,
+  };
 }
 
 function relativeTime(ms) {
@@ -1450,6 +1471,9 @@ function renderMissionsPanel(panel, data) {
             <option value="daily">ทำได้ทุกวัน</option>
           </select>
         </label>
+        <label class="field"><span>🔥 จำนวนไฟที่ได้ (เหมือนภารกิจเติมไฟ สะสมไว้แลกของรางวัล)</span>
+          <input class="input" type="number" name="fireValue" value="1" min="0">
+        </label>
 
         <div data-type-fields="quiz">
           <div data-slot="questions"></div>
@@ -1472,7 +1496,7 @@ function renderMissionsPanel(panel, data) {
     <div class="card">
       <h2>ภารกิจทั้งหมด</h2>
       <div class="table-wrap"><table class="data">
-        <thead><tr><th>ห้อง</th><th>ชื่อ</th><th>ประเภท</th><th>คะแนน</th><th>สถานะ</th><th></th></tr></thead>
+        <thead><tr><th>ห้อง</th><th>ชื่อ</th><th>ประเภท</th><th>คะแนน</th><th>🔥 ไฟ</th><th>สถานะ</th><th></th></tr></thead>
         <tbody>${
           missions
             .map((m) => {
@@ -1483,6 +1507,7 @@ function renderMissionsPanel(panel, data) {
             <td>${escapeHtml(m.title)}</td>
             <td>${typeLabel}</td>
             <td>${m.points}</td>
+            <td>${m.fireValue ?? 0}</td>
             <td>${m.active ? '<span class="pill pill-good">เปิดใช้</span>' : '<span class="pill pill-neutral">ปิด</span>'}</td>
             <td class="flex-gap">
               <button class="btn btn-sm" data-toggle-mission="${m.id}" data-active="${m.active}">${m.active ? "ปิด" : "เปิด"}</button>
@@ -1490,7 +1515,7 @@ function renderMissionsPanel(panel, data) {
             </td>
           </tr>`;
             })
-            .join("") || '<tr><td colspan="6" class="muted">ยังไม่มีภารกิจ</td></tr>'
+            .join("") || '<tr><td colspan="7" class="muted">ยังไม่มีภารกิจ</td></tr>'
         }</tbody>
       </table></div>
     </div>
@@ -1539,6 +1564,7 @@ function renderMissionsPanel(panel, data) {
     const classId = fd.get("classId");
     const title = fd.get("title").trim();
     const repeat = fd.get("repeat");
+    const fireValue = Number(fd.get("fireValue")) || 0;
     let content = {};
     let points = 0;
 
@@ -1577,6 +1603,7 @@ function renderMissionsPanel(panel, data) {
       type,
       repeat,
       points,
+      fireValue,
       content,
       active: true,
       createdAt: serverTimestamp(),
@@ -1597,6 +1624,115 @@ function renderMissionsPanel(panel, data) {
       if (!confirm("ยืนยันลบภารกิจนี้?")) return;
       await deleteDoc(doc(db, "missions", btn.dataset.delMission));
       refreshAndRerender("missions");
+    });
+  });
+}
+
+/** ------------------------------------------------------------------ rewards (ไฟ + ของรางวัล) */
+
+function renderRewardsPanel(panel, data) {
+  const { classes, students, rewards, redemptions } = data;
+
+  if (classes.length === 0) {
+    panel.innerHTML = `<div class="empty-state">สร้างห้องเรียนก่อนในแท็บ "ห้องเรียน"</div>`;
+    return;
+  }
+
+  const studentMap = Object.fromEntries(students.map((s) => [s.id, s]));
+  const rewardMap = Object.fromEntries(rewards.map((r) => [r.id, r]));
+
+  panel.innerHTML = `
+    <div class="card">
+      <h2>เพิ่มของรางวัลใหม่</h2>
+      <p class="text-sm muted">นักเรียนสะสม 🔥 ไฟ จากการทำภารกิจ (กำหนดจำนวนไฟต่อภารกิจได้ในแท็บ "ภารกิจ") แล้วเอามาแลกของรางวัลที่นี่ได้เมื่อไฟครบ</p>
+      <form data-form="add-reward">
+        <label class="field"><span>ห้องเรียน</span>
+          <select class="input" name="classId" required>
+            ${classes.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field"><span>ชื่อของรางวัล</span><input class="input" name="name" required placeholder="เช่น บัตรแลกขนม, งดการบ้าน 1 ครั้ง"></label>
+        <label class="field"><span>🔥 ใช้ไฟกี่หน่วย</span><input class="input" type="number" name="fireCost" value="10" min="1" required></label>
+        <button class="btn btn-primary btn-block" type="submit" style="margin-top:10px;">เพิ่มของรางวัล</button>
+      </form>
+    </div>
+    <div class="card">
+      <h2>ของรางวัลทั้งหมด</h2>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>ห้อง</th><th>ชื่อ</th><th>🔥 ไฟที่ใช้</th><th></th></tr></thead>
+        <tbody>${
+          rewards
+            .map((r) => {
+              const cls = classes.find((c) => c.id === r.classId);
+              return `<tr>
+                <td>${escapeHtml(cls?.name || "—")}</td>
+                <td>${escapeHtml(r.name)}</td>
+                <td>${r.fireCost}</td>
+                <td><button class="btn btn-sm btn-danger" data-del-reward="${r.id}">ลบ</button></td>
+              </tr>`;
+            })
+            .join("") || '<tr><td colspan="4" class="muted">ยังไม่มีของรางวัล</td></tr>'
+        }</tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <h2>คำขอแลกของรางวัล</h2>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>นักเรียน</th><th>ของรางวัล</th><th>🔥 ไฟ</th><th>เวลา</th><th>สถานะ</th><th></th></tr></thead>
+        <tbody>${
+          redemptions
+            .map((rd) => {
+              const student = studentMap[rd.studentId];
+              const when = rd.redeemedAt ? `${timeHHMM(rd.redeemedAt)} น.` : "—";
+              return `<tr>
+                <td>${escapeHtml(student?.name || "(ลบนักเรียนนี้ไปแล้ว)")}</td>
+                <td>${escapeHtml(rd.rewardName || rewardMap[rd.rewardId]?.name || "—")}</td>
+                <td>${rd.fireCost ?? 0}</td>
+                <td>${when}</td>
+                <td>${rd.fulfilled ? '<span class="pill pill-good">มอบแล้ว ✅</span>' : '<span class="pill pill-warn">รอรับของ</span>'}</td>
+                <td>${rd.fulfilled ? "" : `<button class="btn btn-sm btn-primary" data-fulfill-redemption="${rd.id}">มอบของแล้ว</button>`}</td>
+              </tr>`;
+            })
+            .join("") || '<tr><td colspan="6" class="muted">ยังไม่มีคำขอแลกของรางวัล</td></tr>'
+        }</tbody>
+      </table></div>
+    </div>
+  `;
+
+  panel.querySelector('[data-form="add-reward"]').addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await addDoc(collection(db, "rewards"), {
+      classId: fd.get("classId"),
+      name: fd.get("name").trim(),
+      fireCost: Number(fd.get("fireCost")) || 1,
+      createdAt: serverTimestamp(),
+    });
+    toast("เพิ่มของรางวัลแล้ว");
+    refreshAndRerender("rewards");
+  });
+
+  panel.querySelectorAll("[data-del-reward]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("ยืนยันลบของรางวัลนี้?")) return;
+      await deleteDoc(doc(db, "rewards", btn.dataset.delReward));
+      refreshAndRerender("rewards");
+    });
+  });
+
+  panel.querySelectorAll("[data-fulfill-redemption]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await updateDoc(doc(db, "redemptions", btn.dataset.fulfillRedemption), {
+          fulfilled: true,
+          fulfilledAt: serverTimestamp(),
+        });
+        refreshAndRerender("rewards");
+      } catch (err) {
+        toast("อัปเดตไม่สำเร็จ: " + err.message);
+        btn.disabled = false;
+      }
     });
   });
 }

@@ -1,5 +1,5 @@
 // การเชื่อมต่อ Firebase กลาง: auth + firestore instance, ใช้ร่วมกันทั้งแอป
-import { firebaseConfig } from "./firebase-config.js?v=2026121716";
+import { firebaseConfig } from "./firebase-config.js?v=2026121717";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
   getAuth,
@@ -26,6 +26,7 @@ import {
   serverTimestamp,
   Timestamp,
   increment,
+  runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const app = initializeApp(firebaseConfig);
@@ -49,6 +50,7 @@ export {
   serverTimestamp,
   Timestamp,
   increment,
+  runTransaction,
   signInAnonymously,
   signInWithEmailAndPassword,
   signOut,

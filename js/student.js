@@ -1,13 +1,13 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
-  getDocs, serverTimestamp, increment, setDoc,
-} from "./db.js?v=2026121716";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121716";
+  getDocs, serverTimestamp, increment, setDoc, runTransaction,
+} from "./db.js?v=2026121717";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121717";
 import {
   todayStr, formatDateTime, dailyCode, resizeImage,
   averageHash, escapeHtml, sha256Hex, nextStreak, withTimeout,
   getCurrentLocation, distanceMeters,
-} from "./utils.js?v=2026121716";
+} from "./utils.js?v=2026121717";
 
 /** ------------------------------------------------------------------ onboarding */
 
@@ -123,12 +123,93 @@ export async function renderStudentHome(studentId) {
   slot(node, "class").textContent = className;
   slot(node, "points").textContent = student.totalPoints ?? 0;
   slot(node, "streak").textContent = (student.streak ?? 0) + "🔥";
+  slot(node, "fire").textContent = (student.fireCount ?? 0) + "🔥";
+
+  node.querySelector('[data-action="open-reward-shop"]').addEventListener("click", () => {
+    openRewardShop(student, studentId, studentRef);
+  });
 
   await renderCheckinCard(slot(node, "checkin-card"), studentRef, student, studentId, classSubjects);
   await renderMissionList(slot(node, "missions"), student, studentId, studentRef);
 
   wrap.appendChild(node);
   return wrap;
+}
+
+/** ------------------------------------------------------------------ reward shop (แลกไฟเป็นของรางวัล) */
+
+async function openRewardShop(student, studentId, studentRef) {
+  const backdrop = openModal("tpl-reward-shop");
+  const modal = backdrop.querySelector(".modal");
+
+  // อ่านค่าไฟสดจาก Firestore (ไม่ใช้ค่าที่โหลดไว้ตอนเปิดหน้า เผื่อเพิ่งทำภารกิจเสร็จไป)
+  const freshSnap = await getDoc(studentRef);
+  const freshStudent = freshSnap.data() || student;
+  let myFire = freshStudent.fireCount ?? 0;
+  slot(modal, "my-fire").textContent = myFire;
+
+  const rewardsSnap = await getDocs(query(collection(db, "rewards"), where("classId", "==", student.classId)));
+  const rewards = rewardsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const listEl = slot(modal, "reward-list");
+
+  function renderList() {
+    if (rewards.length === 0) {
+      listEl.innerHTML = `<div class="empty-state">ครูยังไม่ได้เพิ่มของรางวัลไว้</div>`;
+      return;
+    }
+    listEl.innerHTML = rewards
+      .map((r) => {
+        const canAfford = myFire >= r.fireCost;
+        return `<div class="card-row" style="padding:10px 0;border-bottom:1px solid var(--border);">
+          <div>
+            <strong class="text-sm">${escapeHtml(r.name)}</strong>
+            <div class="text-sm muted">🔥 ${r.fireCost} ไฟ</div>
+          </div>
+          <button class="btn btn-sm ${canAfford ? "btn-primary" : ""}" data-redeem="${r.id}" ${canAfford ? "" : "disabled"}>
+            ${canAfford ? "แลกเลย" : `ขาดอีก ${r.fireCost - myFire}🔥`}
+          </button>
+        </div>`;
+      })
+      .join("");
+
+    listEl.querySelectorAll("[data-redeem]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const reward = rewards.find((r) => r.id === btn.dataset.redeem);
+        if (!confirm(`ยืนยันแลก "${reward.name}" ด้วย 🔥 ${reward.fireCost} ไฟ?`)) return;
+        btn.disabled = true;
+        btn.textContent = "กำลังแลก…";
+        try {
+          await runTransaction(db, async (tx) => {
+            const freshSnap2 = await tx.get(studentRef);
+            const currentFire = freshSnap2.data()?.fireCount ?? 0;
+            if (currentFire < reward.fireCost) throw new Error("ไฟไม่พอแล้ว (อาจมีการใช้ไปจากที่อื่น) ลองรีเฟรชหน้าใหม่");
+            tx.update(studentRef, { fireCount: increment(-reward.fireCost) });
+            const redemptionRef = doc(collection(db, "redemptions"));
+            tx.set(redemptionRef, {
+              uid: auth.currentUser.uid,
+              studentId,
+              classId: student.classId,
+              rewardId: reward.id,
+              rewardName: reward.name,
+              fireCost: reward.fireCost,
+              redeemedAt: serverTimestamp(),
+              fulfilled: false,
+            });
+          });
+          toast(`แลก "${reward.name}" สำเร็จ! รอครูมอบของรางวัลให้`);
+          myFire -= reward.fireCost;
+          slot(modal, "my-fire").textContent = myFire;
+          renderList();
+        } catch (err) {
+          toast(err.message || "แลกไม่สำเร็จ");
+          btn.disabled = false;
+          btn.textContent = "แลกเลย";
+        }
+      });
+    });
+  }
+
+  renderList();
 }
 
 /** ------------------------------------------------------------------ check-in card */
@@ -464,6 +545,7 @@ async function renderMissionList(container, student, studentId, studentRef) {
 }
 
 async function submitMission(mission, studentId, studentRef, pointsAwarded, data, tabInfo = {}) {
+  const fireAwarded = mission.fireValue ?? 0;
   await addDoc(collection(db, "submissions"), {
     uid: auth.currentUser.uid,
     studentId,
@@ -473,11 +555,16 @@ async function submitMission(mission, studentId, studentRef, pointsAwarded, data
     completedAt: serverTimestamp(),
     dateStr: todayStr(),
     pointsAwarded,
+    fireAwarded,
     data,
     tabSwitchCount: tabInfo.hiddenCount ?? 0,
     tabAwaySec: tabInfo.awaySec ?? 0,
   });
-  await updateDoc(studentRef, { totalPoints: increment(pointsAwarded), lastActiveAt: serverTimestamp() });
+  await updateDoc(studentRef, {
+    totalPoints: increment(pointsAwarded),
+    fireCount: increment(fireAwarded),
+    lastActiveAt: serverTimestamp(),
+  });
 }
 
 /**
