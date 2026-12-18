@@ -33,6 +33,11 @@ export default {
       return handleNotifyRequest(request, env);
     }
 
+    if (url.pathname.startsWith("/photos")) {
+      // หน้าดูรูปเช็คอินแบบไม่ต้องล็อกอิน เปิดจากลิงก์ที่บอทแนบไว้ในข้อความ "สรุปวันนี้"
+      return handlePhotosPage(url, env);
+    }
+
     if (request.method !== "POST") {
       return new Response("Classroom Quest LINE webhook is running.", { status: 200 });
     }
@@ -55,7 +60,7 @@ export default {
     // ตอบ 200 เสมอแม้ event ไหนพลาด กัน LINE ปิด webhook อัตโนมัติเพราะ error ถี่เกินไป
     for (const event of events) {
       try {
-        await handleEvent(event, env);
+        await handleEvent(event, env, url.origin);
       } catch (err) {
         console.error("handleEvent error", err);
       }
@@ -165,7 +170,7 @@ function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
-async function handleEvent(event, env) {
+async function handleEvent(event, env, origin) {
   if (event.type !== "message" || event.message?.type !== "text") return;
   const text = (event.message.text || "").trim();
   const replyToken = event.replyToken;
@@ -181,7 +186,7 @@ async function handleEvent(event, env) {
 
   // 2) สรุปวันนี้
   if (text === "สรุปการเข้าแถววันนี้" || text === "สรุปวันนี้") {
-    await handleSummary(groupId, todayStr(), replyToken, env);
+    await handleSummary(groupId, todayStr(), replyToken, env, origin);
     return;
   }
 
@@ -190,7 +195,7 @@ async function handleEvent(event, env) {
   if (dateMatch) {
     const [, d, m, y] = dateMatch;
     const dateStr = `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
-    await handleSummary(groupId, dateStr, replyToken, env);
+    await handleSummary(groupId, dateStr, replyToken, env, origin);
     return;
   }
 }
@@ -229,7 +234,7 @@ async function handlePairing(code, groupId, sourceType, replyToken, env) {
   );
 }
 
-async function handleSummary(groupId, dateStr, replyToken, env) {
+async function handleSummary(groupId, dateStr, replyToken, env, origin) {
   if (!groupId) {
     await replyText(replyToken, "คำสั่งนี้ใช้ได้เฉพาะในกลุ่มที่เชื่อมต่อกับห้องเรียนแล้วเท่านั้นครับ", env);
     return;
@@ -274,18 +279,120 @@ async function handleSummary(groupId, dateStr, replyToken, env) {
     }
   }
   lines.push("(ส่งจากระบบภารกิจประจำวัน)");
-  await replyText(replyToken, lines.join("\n"), env);
+
+  const messages = [{ type: "text", text: lines.join("\n").slice(0, 4900) }];
+  if (origin) {
+    const photoUrl = `${origin}/photos?classId=${encodeURIComponent(cls.id)}&date=${encodeURIComponent(dateStr)}`;
+    messages.push({ type: "text", text: `📸 ดูรูปเช็คอินทั้งหมดของวันนี้ (ไม่ต้องล็อกอิน):\n${photoUrl}` });
+  }
+  await replyMessages(replyToken, messages, env);
 }
 
-async function replyText(replyToken, text, env) {
+/**
+ * หน้าดูรูปเช็คอินของห้อง+วันที่หนึ่งๆ แบบไม่ต้องล็อกอิน (เปิดจากลิงก์ในข้อความสรุป)
+ * เป็นการตั้งใจแลกความสะดวกกับความปลอดภัย: ใครมีลิงก์นี้ก็ดูได้โดยไม่ต้องยืนยันตัวตน (เหมือน pairing code)
+ * เหมาะกับบริบทโรงเรียนที่ลิงก์อยู่ในกลุ่มไลน์ปิดของผู้ปกครองเท่านั้น ไม่ควรแชร์ลิงก์ต่อสาธารณะ
+ */
+async function handlePhotosPage(url, env) {
+  const classId = url.searchParams.get("classId");
+  const dateStr = url.searchParams.get("date");
+  if (!classId || !dateStr) {
+    return htmlResponse("<p>ลิงก์ไม่ถูกต้อง</p>", 400);
+  }
+
+  try {
+    const token = await getAccessToken(env);
+    const projectId = env.FIREBASE_PROJECT_ID;
+
+    const [cls, students, subjects, checkins] = await Promise.all([
+      firestoreGetDoc(token, projectId, "classes", classId),
+      firestoreQuery(token, projectId, "students", [["classId", "EQUAL", classId]]),
+      firestoreQuery(token, projectId, "subjects", [["classId", "EQUAL", classId]]),
+      firestoreQuery(token, projectId, "checkins", [
+        ["classId", "EQUAL", classId],
+        ["dateStr", "EQUAL", dateStr],
+      ]),
+    ]);
+
+    const studentMap = Object.fromEntries(students.map((s) => [s.id, s]));
+    const subjectMap = Object.fromEntries(subjects.map((s) => [s.id, s]));
+    const sorted = checkins.slice().sort((a, b) => new Date(a.timestamp || 0) - new Date(b.timestamp || 0));
+
+    const cardsHtml = sorted.length
+      ? sorted
+          .map((c) => {
+            const student = studentMap[c.studentId];
+            const subject = subjectMap[c.subjectId];
+            const time = c.timestamp
+              ? new Date(c.timestamp).toLocaleTimeString("th-TH", { timeZone: TZ, hour: "2-digit", minute: "2-digit" })
+              : "";
+            const mapLink = c.location
+              ? `<a href="https://www.google.com/maps?q=${c.location.lat},${c.location.lng}" target="_blank" rel="noopener">📍 ดูตำแหน่ง</a>`
+              : "";
+            return `<div class="card">
+              ${c.photo ? `<img src="${escapeAttr(c.photo)}" alt="รูปเช็คอิน">` : `<div class="no-photo">ไม่มีรูป</div>`}
+              <div class="info">
+                <strong>${escapeHtmlW(student?.name || "(ไม่พบชื่อ)")}</strong>
+                <div class="muted">${escapeHtmlW(subject?.name || "")} · ${time} น.${c.flagged ? ' <span class="flag">⚠️ ถูกตั้งข้อสังเกต</span>' : ""}</div>
+                ${mapLink}
+              </div>
+            </div>`;
+          })
+          .join("")
+      : `<p class="empty">ยังไม่มีรูปเช็คอินของวันนี้</p>`;
+
+    const html = `<!DOCTYPE html>
+<html lang="th"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>รูปเช็คอิน ${escapeHtmlW(cls?.name || "")} - ${dateStr}</title>
+<style>
+  body { font-family: -apple-system, system-ui, "Segoe UI", sans-serif; background: #f4f5f7; margin: 0; padding: 16px; color: #1a1a2e; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: #666; font-size: 14px; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .card { background: #fff; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+  .card img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+  .no-photo { width: 100%; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; background: #eee; color: #999; font-size: 13px; }
+  .info { padding: 8px 10px; font-size: 13px; }
+  .muted { color: #777; font-size: 12px; margin-top: 2px; }
+  .flag { color: #c0392b; }
+  a { display: inline-block; margin-top: 4px; font-size: 12px; color: #2563eb; text-decoration: none; }
+  .empty { color: #999; text-align: center; padding: 40px 0; }
+</style></head>
+<body>
+  <h1>📸 รูปเช็คอิน ${escapeHtmlW(cls?.name || "")}</h1>
+  <div class="sub">วันที่ ${dateStr} · พบ ${sorted.length} รายการ</div>
+  <div class="grid">${cardsHtml}</div>
+</body></html>`;
+
+    return htmlResponse(html, 200);
+  } catch (err) {
+    return htmlResponse(`<p>เกิดข้อผิดพลาด: ${escapeHtmlW(err.message)}</p>`, 500);
+  }
+}
+
+function htmlResponse(html, status) {
+  return new Response(html, { status, headers: { "Content-Type": "text/html; charset=utf-8" } });
+}
+function escapeHtmlW(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+function escapeAttr(s) {
+  return String(s ?? "").replace(/"/g, "&quot;");
+}
+
+async function replyMessages(replyToken, messages, env) {
   await fetch("https://api.line.me/v2/bot/message/reply", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${env.LINE_CHANNEL_ACCESS_TOKEN}`,
     },
-    body: JSON.stringify({ replyToken, messages: [{ type: "text", text: text.slice(0, 4900) }] }),
+    body: JSON.stringify({ replyToken, messages }),
   });
+}
+
+async function replyText(replyToken, text, env) {
+  await replyMessages(replyToken, [{ type: "text", text: text.slice(0, 4900) }], env);
 }
 
 /* --------------------------------------------------------------------- Google service-account OAuth2 + Firestore REST */
