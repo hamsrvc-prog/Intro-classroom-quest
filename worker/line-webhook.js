@@ -38,6 +38,11 @@ export default {
       return handlePhotosPage(url, env);
     }
 
+    if (url.pathname.startsWith("/photo.jpg")) {
+      // รูปเช็คอินรูปเดียว (ไฟล์จริง) ให้ LINE ดึงไปแสดงเป็น image message ในแชท
+      return handlePhotoImage(url, env);
+    }
+
     if (request.method !== "POST") {
       return new Response("Classroom Quest LINE webhook is running.", { status: 200 });
     }
@@ -280,12 +285,48 @@ async function handleSummary(groupId, dateStr, replyToken, env, origin) {
   }
   lines.push("(ส่งจากระบบภารกิจประจำวัน)");
 
-  const messages = [{ type: "text", text: lines.join("\n").slice(0, 4900) }];
+  const messages = [];
   if (origin) {
     const photoUrl = `${origin}/photos?classId=${encodeURIComponent(cls.id)}&date=${encodeURIComponent(dateStr)}`;
-    messages.push({ type: "text", text: `📸 ดูรูปเช็คอินทั้งหมดของวันนี้ (ไม่ต้องล็อกอิน):\n${photoUrl}` });
+    lines.push("", `📸 ดูรูปเช็คอินทั้งหมดของวันนี้ (ไม่ต้องล็อกอิน): ${photoUrl}`);
+
+    // แปะรูปเด่นให้เห็นในแชทเลยสูงสุด 4 รูป (รวมกับข้อความสรุปแล้วไม่เกิน 5 ชิ้น/ครั้ง ตามลิมิตฟรีของ LINE Reply API)
+    // เลือกรูปที่ถูกตั้งข้อสังเกตก่อน (ต้องให้ครู/ผู้ปกครองเห็นไว) ที่เหลือเติมด้วยรูปล่าสุด
+    // ส่งรูปต้นฉบับตรงๆ ไม่มีการประมวลผลภาพใดๆ (ไม่ย่อ/ไม่รวมภาพ) จึงไม่เสียค่าใช้จ่ายและไม่ชน
+    // ลิมิตเวลาประมวลผล (CPU time) ของ Cloudflare Workers แผนฟรี ต่างจากการรวมภาพเป็น collage ที่หนักเกินไป
+    const flagged = checkins.filter((c) => c.photo && c.flagged);
+    const rest = checkins
+      .filter((c) => c.photo && !c.flagged)
+      .sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
+    const highlight = [...flagged, ...rest].slice(0, 4);
+    for (const c of highlight) {
+      const imgUrl = `${origin}/photo.jpg?checkinId=${encodeURIComponent(c.id)}`;
+      messages.push({ type: "image", originalContentUrl: imgUrl, previewImageUrl: imgUrl });
+    }
   }
+  messages.unshift({ type: "text", text: lines.join("\n").slice(0, 4900) });
   await replyMessages(replyToken, messages, env);
+}
+
+/**
+ * คืนรูปเช็คอินต้นฉบับ (ไฟล์จริง ไม่ผ่านการประมวลผลใดๆ) ให้ LINE ดึงไปแสดงเป็นรูปในแชทได้
+ * ใช้สำหรับ URL ที่แนบไปกับ image message ใน handleSummary เท่านั้น
+ */
+async function handlePhotoImage(url, env) {
+  const checkinId = url.searchParams.get("checkinId");
+  if (!checkinId) return new Response("missing checkinId", { status: 400 });
+  try {
+    const token = await getAccessToken(env);
+    const projectId = env.FIREBASE_PROJECT_ID;
+    const checkin = await firestoreGetDoc(token, projectId, "checkins", checkinId);
+    const match = /^data:([^;]+);base64,(.+)$/.exec(checkin?.photo || "");
+    if (!match) return new Response("not found", { status: 404 });
+    const [, mime, b64] = match;
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    return new Response(bytes, { status: 200, headers: { "Content-Type": mime, "Cache-Control": "public, max-age=86400" } });
+  } catch (err) {
+    return new Response("error: " + err.message, { status: 500 });
+  }
 }
 
 /**
