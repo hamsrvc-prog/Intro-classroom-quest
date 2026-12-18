@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121718";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121718";
+} from "./db.js?v=2026121719";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121719";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121718";
+} from "./utils.js?v=2026121719";
 
 let currentData = null;
 let currentTab = "overview";
@@ -688,35 +688,41 @@ const historyFilters = { studentId: "" };
 
 /** โชว์คำตอบจริงที่เด็กส่งมา ตามประเภทภารกิจ (ให้ครู/ผู้ปกครองเห็นเนื้อหาทั้งหมด ไม่ใช่แค่สถานะ) */
 function renderSubmissionAnswers(sub, mission) {
+  let html = "";
   if (sub.type === "quiz") {
     const qs = mission?.content?.questions || [];
     const answers = sub.data?.answers || [];
-    if (qs.length === 0) return "";
-    return `<div style="margin-top:4px;">
-      ${qs
-        .map((q, i) => {
-          const picked = answers[i];
-          const correct = picked === q.correctIndex;
-          const pickedText = picked != null && q.choices?.[picked] != null ? q.choices[picked] : "(ไม่ได้ตอบ)";
-          return `<div class="text-sm" style="padding:4px 0;">
-            ${correct ? "✅" : "❌"} ${i + 1}. ${escapeHtml(q.q)}<br>
-            <span class="muted">ตอบ: ${escapeHtml(pickedText)}${!correct ? ` (เฉลย: ${escapeHtml(q.choices?.[q.correctIndex] ?? "—")})` : ""}</span>
-          </div>`;
-        })
-        .join("")}
-    </div>`;
-  }
-  if (sub.type === "reading") {
+    if (qs.length > 0) {
+      html += `<div style="margin-top:4px;">
+        ${qs
+          .map((q, i) => {
+            const picked = answers[i];
+            const correct = picked === q.correctIndex;
+            const pickedText = picked != null && q.choices?.[picked] != null ? q.choices[picked] : "(ไม่ได้ตอบ)";
+            return `<div class="text-sm" style="padding:4px 0;">
+              ${correct ? "✅" : "❌"} ${i + 1}. ${escapeHtml(q.q)}<br>
+              <span class="muted">ตอบ: ${escapeHtml(pickedText)}${!correct ? ` (เฉลย: ${escapeHtml(q.choices?.[q.correctIndex] ?? "—")})` : ""}</span>
+            </div>`;
+          })
+          .join("")}
+      </div>`;
+    }
+  } else if (sub.type === "reading") {
     const reflection = sub.data?.reflection || "";
-    if (!reflection) return "";
-    return `<div class="text-sm" style="margin-top:4px;background:var(--surface-2);border-radius:8px;padding:8px 10px;white-space:pre-wrap;">${escapeHtml(reflection)}</div>`;
-  }
-  if (sub.type === "challenge") {
+    if (reflection) {
+      html += `<div class="text-sm" style="margin-top:4px;background:var(--surface-2);border-radius:8px;padding:8px 10px;white-space:pre-wrap;">${escapeHtml(reflection)}</div>`;
+    }
+  } else if (sub.type === "challenge") {
     const note = sub.data?.note || "";
-    if (!note) return "";
-    return `<div class="text-sm" style="margin-top:4px;background:var(--surface-2);border-radius:8px;padding:8px 10px;white-space:pre-wrap;">${escapeHtml(note)}</div>`;
+    if (note) {
+      html += `<div class="text-sm" style="margin-top:4px;background:var(--surface-2);border-radius:8px;padding:8px 10px;white-space:pre-wrap;">${escapeHtml(note)}</div>`;
+    }
   }
-  return "";
+
+  if (sub.data?.photo) {
+    html += `<img src="${sub.data.photo}" data-img style="width:90px;height:90px;object-fit:cover;border-radius:8px;margin-top:6px;cursor:zoom-in;" alt="รูปที่แนบมากับภารกิจ">`;
+  }
+  return html;
 }
 
 function renderHistoryPanel(panel, data) {
@@ -795,6 +801,15 @@ function renderHistoryPanel(panel, data) {
       : `<div class="empty-state">นักเรียนคนนี้ยังไม่ได้ส่งภารกิจเลย</div>`;
 
     slot(panel, "results").innerHTML = summaryHtml + rowsHtml;
+
+    slot(panel, "results")
+      .querySelectorAll("[data-img]")
+      .forEach((img) => {
+        img.addEventListener("click", () => {
+          const backdrop = openModal("tpl-image-preview");
+          slot(backdrop, "full").src = img.src;
+        });
+      });
   }
 
   panel.querySelector('[data-filter="studentId"]').addEventListener("change", (e) => {
@@ -1494,6 +1509,10 @@ function renderMissionsPanel(panel, data) {
         <label class="field"><span>🔥 จำนวนไฟที่ได้ (เหมือนภารกิจเติมไฟ สะสมไว้แลกของรางวัล)</span>
           <input class="input" type="number" name="fireValue" value="1" min="0">
         </label>
+        <label class="field" style="display:flex;align-items:center;gap:8px;flex-direction:row;">
+          <input type="checkbox" name="requirePhoto" style="width:auto;">
+          <span>📷 ต้องแนบรูปถ่ายตอนส่งงานด้วย (เช่น รูปสมุด/ชิ้นงาน/ของที่ทำเสร็จ)</span>
+        </label>
 
         <div data-type-fields="quiz">
           <div data-slot="questions"></div>
@@ -1524,7 +1543,7 @@ function renderMissionsPanel(panel, data) {
               const typeLabel = { quiz: "แบบทดสอบ", reading: "งานอ่าน", challenge: "ภารกิจ" }[m.type] || m.type;
               return `<tr>
             <td>${escapeHtml(cls?.name || "—")}</td>
-            <td>${escapeHtml(m.title)}</td>
+            <td>${escapeHtml(m.title)}${m.requirePhoto ? ' <span class="pill pill-neutral" title="ต้องแนบรูปถ่าย">📷</span>' : ""}</td>
             <td>${typeLabel}</td>
             <td>${m.points}</td>
             <td>${m.fireValue ?? 0}</td>
@@ -1585,6 +1604,7 @@ function renderMissionsPanel(panel, data) {
     const title = fd.get("title").trim();
     const repeat = fd.get("repeat");
     const fireValue = Number(fd.get("fireValue")) || 0;
+    const requirePhoto = fd.get("requirePhoto") === "on";
     let content = {};
     let points = 0;
 
@@ -1624,6 +1644,7 @@ function renderMissionsPanel(panel, data) {
       repeat,
       points,
       fireValue,
+      requirePhoto,
       content,
       active: true,
       createdAt: serverTimestamp(),

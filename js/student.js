@@ -1,13 +1,13 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
   getDocs, serverTimestamp, increment, setDoc, runTransaction, getFcmToken,
-} from "./db.js?v=2026121718";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121718";
+} from "./db.js?v=2026121719";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121719";
 import {
   todayStr, formatDateTime, dailyCode, resizeImage,
   averageHash, escapeHtml, sha256Hex, nextStreak, withTimeout,
   getCurrentLocation, distanceMeters,
-} from "./utils.js?v=2026121718";
+} from "./utils.js?v=2026121719";
 
 /** ------------------------------------------------------------------ onboarding */
 
@@ -626,6 +626,40 @@ function attachTrackerCleanup(backdrop, tracker) {
   backdrop.querySelectorAll('[data-action="close-modal"]').forEach((b) => b.addEventListener("click", () => tracker.stop()));
 }
 
+/** อ่านไฟล์รูปที่เลือก/ถ่าย ย่อขนาดให้เล็กลง คืนเป็น dataURL (ใช้แนบกับภารกิจ ไม่ใช่รูปเช็คอินที่ต้องกันโกง) */
+async function readAndResizeFile(file) {
+  const sourceUrl = await new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = reject;
+    r.readAsDataURL(file);
+  });
+  const { canvas } = await resizeImage(sourceUrl, 480, 0.8);
+  return canvas.toDataURL("image/jpeg", 0.6);
+}
+
+/**
+ * แสดง/ซ่อนช่องแนบรูปใน modal ภารกิจ ตาม mission.requirePhoto
+ * คืนฟังก์ชันให้ดึงรูปที่แนบ (getPhoto) และเช็คว่าแนบแล้วหรือยัง (hasPhoto) ไปใช้ตอน submit
+ */
+function wirePhotoField(modal, mission) {
+  if (!mission.requirePhoto) return { getPhoto: () => null, hasPhoto: () => true };
+  const field = modal.querySelector('[data-slot="photo-field"]');
+  if (!field) return { getPhoto: () => null, hasPhoto: () => true };
+  field.style.display = "";
+  const input = field.querySelector('[data-slot="photo-input"]');
+  const preview = field.querySelector('[data-slot="photo-preview"]');
+  let photoDataUrl = null;
+  input.addEventListener("change", async () => {
+    const file = input.files[0];
+    if (!file) return;
+    photoDataUrl = await readAndResizeFile(file);
+    preview.src = photoDataUrl;
+    preview.style.display = "";
+  });
+  return { getPhoto: () => photoDataUrl, hasPhoto: () => !!photoDataUrl };
+}
+
 function openQuizMission(mission, studentId, studentRef) {
   const backdrop = openModal("tpl-mission-quiz");
   const tracker = createTabSwitchTracker();
@@ -634,6 +668,15 @@ function openQuizMission(mission, studentId, studentRef) {
   slot(modal, "title").textContent = mission.title;
   const form = modal.querySelector('[data-form="quiz"]');
   const qs = mission.content?.questions || [];
+  const photoFieldHtml = mission.requirePhoto
+    ? `<div class="field" data-slot="photo-field">
+        <span>📷 แนบรูปถ่าย (บังคับ)</span>
+        <div class="card-row" style="align-items:center;gap:10px;">
+          <img data-slot="photo-preview" style="width:72px;height:72px;border-radius:8px;object-fit:cover;display:none;" alt="รูปที่แนบ">
+          <input type="file" accept="image/*" capture="environment" data-slot="photo-input">
+        </div>
+      </div>`
+    : "";
 
   form.innerHTML =
     qs
@@ -652,10 +695,16 @@ function openQuizMission(mission, studentId, studentRef) {
           .join("")}
       </div>`
       )
-      .join("") + `<button class="btn btn-primary btn-block" type="submit">ส่งคำตอบ</button>`;
+      .join("") + photoFieldHtml + `<button class="btn btn-primary btn-block" type="submit">ส่งคำตอบ</button>`;
+
+  const photoCtl = wirePhotoField(modal, mission);
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (mission.requirePhoto && !photoCtl.hasPhoto()) {
+      toast("กรุณาแนบรูปถ่ายก่อนส่ง");
+      return;
+    }
     const fd = new FormData(form);
     let earned = 0;
     let total = 0;
@@ -670,7 +719,14 @@ function openQuizMission(mission, studentId, studentRef) {
     const btn = form.querySelector('button[type="submit"]');
     btn.disabled = true;
     const tabInfo = tracker.stop();
-    await submitMission(mission, studentId, studentRef, earned, { answers, score: earned, max: total }, tabInfo);
+    await submitMission(
+      mission,
+      studentId,
+      studentRef,
+      earned,
+      { answers, score: earned, max: total, photo: photoCtl.getPhoto() },
+      tabInfo
+    );
     closeModal(backdrop);
     toast(`ส่งคำตอบแล้ว ได้ ${earned}/${total} คะแนน 🎉`);
     goto("");
@@ -687,6 +743,7 @@ function openReadingMission(mission, studentId, studentRef) {
   slot(modal, "prompt").textContent = mission.content?.prompt || "สะท้อนความคิดเห็นของคุณ";
   const form = modal.querySelector('[data-form="reading"]');
   const minLen = mission.content?.minLength || 40;
+  const photoCtl = wirePhotoField(modal, mission);
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -696,10 +753,14 @@ function openReadingMission(mission, studentId, studentRef) {
       toast(`เขียนอย่างน้อย ${minLen} ตัวอักษร (ตอนนี้เขียนได้ ${reflection.length} ตัวอักษร)`);
       return;
     }
+    if (mission.requirePhoto && !photoCtl.hasPhoto()) {
+      toast("กรุณาแนบรูปถ่ายก่อนส่ง");
+      return;
+    }
     const btn = form.querySelector('button[type="submit"]');
     btn.disabled = true;
     const tabInfo = tracker.stop();
-    await submitMission(mission, studentId, studentRef, mission.points, { reflection }, tabInfo);
+    await submitMission(mission, studentId, studentRef, mission.points, { reflection, photo: photoCtl.getPhoto() }, tabInfo);
     closeModal(backdrop);
     toast(`ส่งงานแล้ว +${mission.points} คะแนน 🎉`);
     goto("");
@@ -714,15 +775,20 @@ function openChallengeMission(mission, studentId, studentRef) {
   slot(modal, "title").textContent = mission.title;
   slot(modal, "desc").textContent = mission.content?.description || "";
   const form = modal.querySelector('[data-form="challenge"]');
+  const photoCtl = wirePhotoField(modal, mission);
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (mission.requirePhoto && !photoCtl.hasPhoto()) {
+      toast("กรุณาแนบรูปถ่ายก่อนส่ง");
+      return;
+    }
     const fd = new FormData(form);
     const note = String(fd.get("note") || "").trim();
     const btn = form.querySelector('button[type="submit"]');
     btn.disabled = true;
     const tabInfo = tracker.stop();
-    await submitMission(mission, studentId, studentRef, mission.points, { note }, tabInfo);
+    await submitMission(mission, studentId, studentRef, mission.points, { note, photo: photoCtl.getPhoto() }, tabInfo);
     closeModal(backdrop);
     toast(`ทำสำเร็จ! +${mission.points} คะแนน 🎉`);
     goto("");
