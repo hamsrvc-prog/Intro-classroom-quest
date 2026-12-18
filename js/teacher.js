@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121717";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121717";
+} from "./db.js?v=2026121718";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121718";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121717";
+} from "./utils.js?v=2026121718";
 
 let currentData = null;
 let currentTab = "overview";
@@ -421,8 +421,28 @@ function renderOverviewPanel(panel, data) {
 async function toggleSubjectOpen(subjectId, open) {
   if (open) {
     await updateDoc(doc(db, "subjects", subjectId), { isOpen: true, openSessionId: uuid(), openedAt: serverTimestamp() });
+    triggerNotify({ type: "subject-open", subjectId });
   } else {
     await updateDoc(doc(db, "subjects", subjectId), { isOpen: false });
+  }
+}
+
+/**
+ * ยิงไปบอก Cloudflare Worker ให้ส่งแจ้งเตือน (push) ถึงนักเรียน - ไม่บังคับ ถ้ายังไม่ได้ตั้งค่า Worker URL
+ * (แท็บ LINE) ก็แค่ข้ามไปเฉยๆ ไม่กระทบการทำงานหลักของระบบ Worker จะอ่าน Firestore เองเพื่อยืนยันว่า
+ * เหตุการณ์ที่อ้างถึงเป็นจริง (เช่น subject ที่ว่าเปิดอยู่จริงไหม) ก่อนส่ง ไม่ได้เชื่อข้อมูลจาก request ตรงๆ
+ */
+async function triggerNotify(payload) {
+  const workerUrl = currentData?.cfg?.workerUrl;
+  if (!workerUrl) return;
+  try {
+    await fetch(workerUrl.replace(/\/$/, "") + "/notify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    /* แจ้งเตือนไม่สำเร็จก็ไม่เป็นไร เป็นฟีเจอร์เสริม ไม่กระทบการทำงานหลัก */
   }
 }
 
@@ -1597,7 +1617,7 @@ function renderMissionsPanel(panel, data) {
       content = { description: fd.get("challengeDesc") || "" };
     }
 
-    await addDoc(collection(db, "missions"), {
+    const missionRef = await addDoc(collection(db, "missions"), {
       classId,
       title,
       type,
@@ -1608,6 +1628,7 @@ function renderMissionsPanel(panel, data) {
       active: true,
       createdAt: serverTimestamp(),
     });
+    triggerNotify({ type: "mission-new", missionId: missionRef.id });
     toast("สร้างภารกิจแล้ว");
     refreshAndRerender("missions");
   });
@@ -1744,14 +1765,23 @@ function randomPairingCode() {
 }
 
 function renderLinePanel(panel, data) {
-  const { classes } = data;
-
-  if (classes.length === 0) {
-    panel.innerHTML = `<div class="empty-state">ยังไม่มีห้องเรียน ไปที่แท็บ "ห้องเรียน" เพื่อสร้างห้องก่อน</div>`;
-    return;
-  }
+  const { classes, cfg } = data;
 
   panel.innerHTML = `
+    <div class="card">
+      <h2>Cloudflare Worker (ใช้ร่วมกันทั้งไลน์และแจ้งเตือน)</h2>
+      <p class="text-sm muted">
+        วาง URL ของ Worker ที่สร้างไว้ตามขั้นตอนใน README.md ที่นี่ ใช้ทั้งเชื่อมกลุ่มไลน์ผู้ปกครองด้านล่าง
+        และส่งแจ้งเตือน (push notification) ตอนเปิดเช็คชื่อ/มอบหมายภารกิจใหม่ ถ้ายังไม่ได้สร้าง ข้ามไปก่อนได้
+        (ฟีเจอร์พวกนี้เป็นส่วนเสริม ไม่กระทบการใช้งานหลัก)
+      </p>
+      <form data-form="worker-url">
+        <label class="field"><span>Worker URL</span>
+          <input class="input" name="workerUrl" placeholder="https://ชื่อ-worker.ชื่อบัญชี.workers.dev" value="${escapeHtml(cfg?.workerUrl || "")}">
+        </label>
+        <button class="btn btn-primary" type="submit">บันทึก</button>
+      </form>
+    </div>
     <div class="card">
       <h2>เชื่อมต่อไลน์กลุ่มผู้ปกครอง</h2>
       <p class="text-sm muted">
@@ -1761,8 +1791,18 @@ function renderLinePanel(panel, data) {
         (ดูขั้นตอนใน README.md หัวข้อ "เชื่อมต่อไลน์กลุ่มผู้ปกครอง")
       </p>
     </div>
-    <div class="section-gap" data-slot="class-cards"></div>
+    ${classes.length === 0 ? `<div class="empty-state">ยังไม่มีห้องเรียน ไปที่แท็บ "ห้องเรียน" เพื่อสร้างห้องก่อน</div>` : `<div class="section-gap" data-slot="class-cards"></div>`}
   `;
+
+  panel.querySelector('[data-form="worker-url"]').addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const workerUrl = new FormData(e.target).get("workerUrl").trim();
+    await setDoc(doc(db, "config", "app"), { workerUrl }, { merge: true });
+    toast("บันทึก Worker URL แล้ว");
+    refreshAndRerender("line");
+  });
+
+  if (classes.length === 0) return;
 
   function renderClassCards() {
     const container = panel.querySelector('[data-slot="class-cards"]');

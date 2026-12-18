@@ -1,6 +1,7 @@
 /**
- * Cloudflare Worker: รับ webhook จาก LINE Official Account แล้วตอบกลับสรุปเช็คชื่อ
- * ใช้ LINE Reply API (ฟรี ไม่จำกัด ไม่เสียโควต้า) ไม่ใช่ Push API
+ * Cloudflare Worker: (1) รับ webhook จาก LINE Official Account แล้วตอบกลับสรุปเช็คชื่อ ด้วย LINE Reply API
+ * (ฟรี ไม่จำกัด ไม่เสียโควต้า ต่างจาก Push API) และ (2) รับคำขอจากหน้าเว็บของครู (path /notify) ให้ส่ง
+ * push notification (Firebase Cloud Messaging) ไปหานักเรียนตอนเปิดเช็คชื่อ/มอบหมายภารกิจใหม่
  *
  * วิธีติดตั้ง: ดู README.md หัวข้อ "เชื่อมต่อไลน์กลุ่มผู้ปกครอง"
  *
@@ -13,9 +14,25 @@
  */
 
 const TZ = "Asia/Bangkok";
+const SITE_URL = "https://hamsrvc-prog.github.io/Intro-classroom-quest/";
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
 
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/notify")) {
+      // ต้องมี CORS เพราะเรียกจากหน้าเว็บของครู (browser fetch ข้ามโดเมนมาที่ Worker) - LINE webhook ด้านล่างไม่ต้องมี
+      if (request.method === "OPTIONS") {
+        return new Response(null, { headers: CORS_HEADERS });
+      }
+      return handleNotifyRequest(request, env);
+    }
+
     if (request.method !== "POST") {
       return new Response("Classroom Quest LINE webhook is running.", { status: 200 });
     }
@@ -46,6 +63,84 @@ export default {
     return new Response("OK", { status: 200 });
   },
 };
+
+/* --------------------------------------------------------------------- push notifications (FCM) */
+
+async function handleNotifyRequest(request, env) {
+  if (request.method !== "POST") return new Response("OK", { status: 200, headers: CORS_HEADERS });
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return new Response("bad request", { status: 400, headers: CORS_HEADERS });
+  }
+  try {
+    await processNotify(body, env);
+  } catch (err) {
+    console.error("notify error", err);
+  }
+  return new Response("OK", { status: 200, headers: CORS_HEADERS });
+}
+
+/**
+ * ไม่เชื่อ payload จาก request ตรงๆ ว่าเหตุการณ์เป็นจริง - อ่าน Firestore เองทุกครั้งเพื่อยืนยันก่อนส่งแจ้งเตือนจริง
+ * (เช่น subject ที่อ้างว่าเปิดอยู่ ต้อง isOpen === true จริงใน Firestore) และกันส่งซ้ำด้วย field "notified*"
+ */
+async function processNotify(body, env) {
+  const token = await getAccessToken(env);
+  const projectId = env.FIREBASE_PROJECT_ID;
+
+  if (body.type === "subject-open" && body.subjectId) {
+    const subject = await firestoreGetDoc(token, projectId, "subjects", body.subjectId);
+    if (!subject || !subject.isOpen) return;
+    if (subject.notifiedSessionId && subject.notifiedSessionId === subject.openSessionId) return;
+
+    const pushTokens = await firestoreQuery(token, projectId, "pushTokens", [["classId", "EQUAL", subject.classId]]);
+    await sendFcmToTokens(token, projectId, pushTokens, "เปิดเช็คชื่อแล้ว", `วิชา ${subject.name} เปิดให้เช็คชื่อแล้ว เข้าไปเช็คอินได้เลย`);
+    await firestorePatchDoc(token, projectId, "subjects", body.subjectId, { notifiedSessionId: subject.openSessionId });
+    return;
+  }
+
+  if (body.type === "mission-new" && body.missionId) {
+    const mission = await firestoreGetDoc(token, projectId, "missions", body.missionId);
+    if (!mission || !mission.active || mission.notified) return;
+
+    const pushTokens = await firestoreQuery(token, projectId, "pushTokens", [["classId", "EQUAL", mission.classId]]);
+    const fireText = mission.fireValue ? ` (🔥 ${mission.fireValue})` : "";
+    await sendFcmToTokens(token, projectId, pushTokens, "มีภารกิจใหม่", `ครูมอบหมายภารกิจใหม่: ${mission.title}${fireText}`);
+    await firestorePatchDoc(token, projectId, "missions", body.missionId, { notified: true });
+  }
+}
+
+async function sendFcmToTokens(accessToken, projectId, pushTokenDocs, title, bodyText) {
+  await Promise.all(
+    pushTokenDocs.map(async (t) => {
+      try {
+        const res = await fetch(`https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: {
+              token: t.id,
+              notification: { title, body: bodyText },
+              webpush: { fcm_options: { link: SITE_URL } },
+            },
+          }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          const status = data?.error?.status;
+          if (status === "UNREGISTERED" || status === "NOT_FOUND" || status === "INVALID_ARGUMENT") {
+            // token เก่า/ใช้ไม่ได้แล้ว (ถอนแอป/เปลี่ยนเครื่อง) - ลบทิ้งกันสะสม
+            await firestoreDeleteDoc(accessToken, projectId, "pushTokens", t.id);
+          }
+        }
+      } catch (err) {
+        console.error("fcm send error", err);
+      }
+    })
+  );
+}
 
 /* --------------------------------------------------------------------- LINE webhook handling */
 
@@ -205,7 +300,7 @@ async function getAccessToken(env) {
   const header = { alg: "RS256", typ: "JWT" };
   const claim = {
     iss: env.FIREBASE_CLIENT_EMAIL,
-    scope: "https://www.googleapis.com/auth/datastore",
+    scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging",
     aud: "https://oauth2.googleapis.com/token",
     iat: now,
     exp: now + 3600,

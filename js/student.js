@@ -1,13 +1,13 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
-  getDocs, serverTimestamp, increment, setDoc, runTransaction,
-} from "./db.js?v=2026121717";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121717";
+  getDocs, serverTimestamp, increment, setDoc, runTransaction, getFcmToken,
+} from "./db.js?v=2026121718";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121718";
 import {
   todayStr, formatDateTime, dailyCode, resizeImage,
   averageHash, escapeHtml, sha256Hex, nextStreak, withTimeout,
   getCurrentLocation, distanceMeters,
-} from "./utils.js?v=2026121717";
+} from "./utils.js?v=2026121718";
 
 /** ------------------------------------------------------------------ onboarding */
 
@@ -132,8 +132,26 @@ export async function renderStudentHome(studentId) {
   await renderCheckinCard(slot(node, "checkin-card"), studentRef, student, studentId, classSubjects);
   await renderMissionList(slot(node, "missions"), student, studentId, studentRef);
 
+  registerPushToken(studentId, student.classId); // ทำเงียบๆ เบื้องหลัง ไม่บล็อกหน้าเว็บ ไม่มี token ก็ใช้แอปได้ปกติ
+
   wrap.appendChild(node);
   return wrap;
+}
+
+/** ขอ permission แจ้งเตือน + บันทึก FCM token ไว้ให้ครูยิงแจ้งเตือนมาถึงได้ (เปิดเช็คชื่อ/มอบหมายภารกิจใหม่) */
+async function registerPushToken(studentId, classId) {
+  const token = await getFcmToken();
+  if (!token) return;
+  try {
+    await setDoc(doc(db, "pushTokens", token), {
+      uid: auth.currentUser.uid,
+      studentId,
+      classId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    /* ไม่ได้บันทึกก็ไม่เป็นไร แค่จะไม่ได้รับแจ้งเตือน */
+  }
 }
 
 /** ------------------------------------------------------------------ reward shop (แลกไฟเป็นของรางวัล) */

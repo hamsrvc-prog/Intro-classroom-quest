@@ -9,3 +9,8 @@ export const firebaseConfig = {
   messagingSenderId: "622465897314",
   appId: "1:622465897314:web:8533bfd38f46faca6f923b",
 };
+
+// สำหรับแจ้งเตือน (Push Notifications) เท่านั้น: Firebase Console > Project settings > Cloud Messaging
+// > Web configuration > Web Push certificates > Generate key pair (เป็น public key เช่นกัน ไม่ใช่ความลับ)
+// ถ้ายังไม่ได้สร้าง ปล่อยเป็นค่าว่างไว้ได้ - ระบบจะข้ามการขอ permission แจ้งเตือนไปเฉยๆ
+export const vapidKey = "";

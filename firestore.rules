@@ -113,5 +113,13 @@ service cloud.firestore {
       allow create: if isSelfUid('uid');
       allow update, delete: if isTeacher();
     }
+
+    // ----- FCM token สำหรับส่งแจ้งเตือน (เปิดเช็คชื่อ/ภารกิจใหม่): ครูอ่านได้ (Cloudflare Worker ข้ามกฎนี้ไปผ่าน
+    // service account อยู่แล้วเวลาส่งแจ้งเตือนจริง) เจ้าของ token เขียน/ลบของตัวเองได้ -----
+    match /pushTokens/{token} {
+      allow read: if isTeacher();
+      allow create, update: if isSelfUid('uid');
+      allow delete: if isTeacher() || (isSignedIn() && resource.data.uid == request.auth.uid);
+    }
   }
 }
