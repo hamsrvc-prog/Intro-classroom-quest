@@ -1,13 +1,13 @@
 import {
   auth, db, doc, getDoc, addDoc, updateDoc, collection, query, where,
   getDocs, serverTimestamp, increment, setDoc,
-} from "./db.js?v=2026121712";
-import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121712";
+} from "./db.js?v=2026121713";
+import { renderTopbar, slot, toast, openModal, closeModal, rememberStudentId, goto } from "./app.js?v=2026121713";
 import {
   todayStr, formatDateTime, dailyCode, resizeImage,
   averageHash, escapeHtml, sha256Hex, nextStreak, withTimeout,
   getCurrentLocation, distanceMeters,
-} from "./utils.js?v=2026121712";
+} from "./utils.js?v=2026121713";
 
 /** ------------------------------------------------------------------ onboarding */
 

@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121712";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121712";
+} from "./db.js?v=2026121713";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121713";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121712";
+} from "./utils.js?v=2026121713";
 
 let currentData = null;
 let currentTab = "overview";
@@ -945,6 +945,22 @@ function renderClassesPanel(panel, data) {
     <div class="card">
       <h2>รายชื่อนักเรียนทั้งหมด</h2>
       <p class="text-sm muted">กันคนอื่นเข้าใช้ด้วยรหัสของเพื่อน: ต้องรู้ทั้งรหัสนักเรียน <strong>และ</strong> PIN ที่ครูแจกให้เท่านั้น แต่ละรหัสผูกกับเครื่องแรกที่ล็อกอินสำเร็จ</p>
+      ${
+        classes.length > 0
+          ? `<div class="card-row" style="background:var(--bad-dim);border-radius:10px;padding:12px;margin-bottom:14px;align-items:center;">
+        <div>
+          <strong class="text-sm" style="color:var(--bad);">รีเซ็ต PIN นักเรียนทุกคนในห้อง</strong>
+          <p class="text-sm muted" style="margin:4px 0 0;">สุ่ม PIN ใหม่ให้ทุกคนในห้องที่เลือกพร้อมกัน ทุกคนจะต้องล็อกอินใหม่ด้วย PIN ใหม่ (อุปกรณ์เดิมที่เคยผูกไว้จะหลุดหมด) ใช้เมื่อสงสัยว่า PIN ชุดเดิมหลุด/ถูกแชร์กันเท่านั้น</p>
+        </div>
+        <div class="flex-gap" style="align-items:center;">
+          <select class="input" data-slot="bulk-reset-class" style="min-width:140px;">
+            ${classes.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}
+          </select>
+          <button class="btn btn-sm btn-danger" data-action="bulk-reset-pin">รีเซ็ต PIN ทุกคน</button>
+        </div>
+      </div>`
+          : ""
+      }
       <div class="table-wrap"><table class="data">
         <thead><tr><th>รหัส</th><th>ชื่อ</th><th>ห้อง</th><th>สถานะ</th><th></th></tr></thead>
         <tbody>${
@@ -1307,6 +1323,58 @@ function renderClassesPanel(panel, data) {
       refreshAndRerender("classes");
     });
   });
+
+  const bulkResetBtn = panel.querySelector('[data-action="bulk-reset-pin"]');
+  if (bulkResetBtn) {
+    bulkResetBtn.addEventListener("click", async () => {
+      const classId = panel.querySelector('[data-slot="bulk-reset-class"]').value;
+      const cls = classes.find((c) => c.id === classId);
+      const targetStudents = students.filter((s) => s.classId === classId);
+      if (targetStudents.length === 0) {
+        toast("ห้องนี้ยังไม่มีนักเรียน");
+        return;
+      }
+      if (
+        !confirm(
+          `ยืนยันรีเซ็ต PIN ของนักเรียนทุกคนในห้อง "${cls?.name}" (${targetStudents.length} คน)?\n\n` +
+            `ทุกคนจะต้องล็อกอินใหม่ด้วย PIN ใหม่ อุปกรณ์เดิมที่เคยผูกไว้จะหลุดหมด และคุณต้องแจก PIN ชุดใหม่ให้ทุกคนอีกครั้ง`
+        )
+      )
+        return;
+
+      bulkResetBtn.disabled = true;
+      bulkResetBtn.textContent = "กำลังรีเซ็ต…";
+      const generated = [];
+      try {
+        for (const s of targetStudents) {
+          const pin = randomPin();
+          const pinHash = await sha256Hex(pin + ":" + s.id);
+          await setDoc(doc(db, "studentAuth", s.id), { pinHash, claimedUid: null, claimedAt: null });
+          generated.push({ studentId: s.id, name: s.name, pin });
+        }
+        toast(`รีเซ็ต PIN ของ ${generated.length} คนแล้ว`);
+        const resultEl = panel.querySelector('[data-slot="roster-result"]');
+        if (resultEl) {
+          resultEl.innerHTML = `
+            <div class="card" style="background:var(--accent-dim);border-color:var(--accent);">
+              <h2>⚠️ PIN ใหม่ทั้งหมดของ "${escapeHtml(cls?.name || "")}" — คัดลอกไปแจกตอนนี้เลย (ดูย้อนหลังไม่ได้อีก)</h2>
+              <div class="table-wrap"><table class="data">
+                <thead><tr><th>รหัส</th><th>ชื่อ</th><th>PIN ใหม่</th></tr></thead>
+                <tbody>${generated
+                  .map((g) => `<tr><td>${escapeHtml(g.studentId)}</td><td>${escapeHtml(g.name)}</td><td style="font-weight:700;">${escapeHtml(g.pin)}</td></tr>`)
+                  .join("")}</tbody>
+              </table></div>
+            </div>`;
+          resultEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      } catch (err) {
+        toast("เกิดข้อผิดพลาดระหว่างรีเซ็ต: " + err.message);
+      } finally {
+        bulkResetBtn.disabled = false;
+        bulkResetBtn.textContent = "รีเซ็ต PIN ทุกคน";
+      }
+    });
+  }
 }
 
 /** ------------------------------------------------------------------ missions */
