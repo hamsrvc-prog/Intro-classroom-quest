@@ -1,12 +1,12 @@
 import {
   auth, db, doc, getDoc, setDoc, addDoc, updateDoc, deleteDoc, collection, query,
   where, getDocs, serverTimestamp, increment, signInWithEmailAndPassword, signOut,
-} from "./db.js?v=2026121720";
-import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121720";
+} from "./db.js?v=2026121721";
+import { renderTopbar, slot, toast, openModal, goto } from "./app.js?v=2026121721";
 import {
   todayStr, timeHHMM, withinWindow, dailyCode, randomSalt, randomPin, sha256Hex, nextStreak, escapeHtml,
   DAY_LABELS_TH, DAY_ORDER, uuid,
-} from "./utils.js?v=2026121720";
+} from "./utils.js?v=2026121721";
 
 let currentData = null;
 let currentTab = "overview";
@@ -1590,11 +1590,22 @@ function renderMissionsPanel(panel, data) {
   addQuestionRow();
   form.querySelector('[data-action="add-question"]').addEventListener("click", addQuestionRow);
 
-  form.querySelector('[data-field="type"]').addEventListener("change", (e) => {
+  function syncTypeFieldsVisibility(selectedType) {
     form.querySelectorAll("[data-type-fields]").forEach((el) => {
-      el.style.display = el.dataset.typeFields === e.target.value ? "" : "none";
+      const isShown = el.dataset.typeFields === selectedType;
+      el.style.display = isShown ? "" : "none";
+      // ต้องปิด (disabled) ช่องกรอกที่ซ่อนไว้ด้วย ไม่งั้นช่อง required ของประเภทอื่น (เช่นคำถามแบบทดสอบ)
+      // จะค้างบล็อกการ submit ทั้งฟอร์ม เพราะเบราว์เซอร์ validate required field แม้ถูกซ่อนด้วย display:none
+      el.querySelectorAll("input, textarea, select").forEach((field) => {
+        field.disabled = !isShown;
+      });
     });
+  }
+
+  form.querySelector('[data-field="type"]').addEventListener("change", (e) => {
+    syncTypeFieldsVisibility(e.target.value);
   });
+  syncTypeFieldsVisibility(form.querySelector('[data-field="type"]').value);
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
